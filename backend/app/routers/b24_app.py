@@ -259,7 +259,13 @@ async def stream(
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        # "identity" stops the app's gzip layer from wrapping this stream: gzip holds
+        # small messages back until a buffer fills, so popups would never arrive.
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            "Content-Encoding": "identity",
+        },
     )
 
 

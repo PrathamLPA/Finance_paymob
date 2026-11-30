@@ -25,20 +25,63 @@
     });
   }
 
+  var PENDING = 'lp-adm-pending';
+  var PENDING_MS = 10 * 60 * 1000;
+
+  function claimed(msg) {
+    try { return !!localStorage.getItem('lp-adm-' + msg.id); } catch (e) { return false; }
+  }
+
+  // Every tab, window and slider of this agent has a frame like this one. The check
+  // and the claim run under one browser-wide lock, so exactly one frame opens a popup
+  // even when two windows show the same lead side by side.
   function open(msg) {
-    var key = 'lp-adm-' + msg.id;
+    function attempt() {
+      if (document.visibilityState !== 'visible' || claimed(msg)) return;
+      try {
+        localStorage.setItem('lp-adm-' + msg.id, String(Date.now()));
+        var pending = JSON.parse(localStorage.getItem(PENDING) || 'null');
+        if (pending && pending.id === msg.id) localStorage.removeItem(PENDING);
+      } catch (e) { /* storage blocked: open anyway */ }
+      BX24.openApplication({ lead_id: msg.lead_id, mode: 'popup', bx24_width: 920 }, function () {});
+    }
+    if (navigator.locks && navigator.locks.request) {
+      navigator.locks.request('lp-admissions-open', function () { attempt(); });
+    } else {
+      attempt();
+    }
+  }
+
+  // Nobody is looking at Bitrix right now: keep the popup for when they come back,
+  // instead of opening it in a tab they cannot see.
+  function keepForLater(msg) {
+    if (claimed(msg)) return;
     try {
-      if (localStorage.getItem(key)) return;          // another frame already opened it
-      localStorage.setItem(key, String(Date.now()));
-    } catch (e) { /* storage blocked: open anyway */ }
-    BX24.openApplication({ lead_id: msg.lead_id, mode: 'popup', bx24_width: 920 }, function () {});
+      localStorage.setItem(PENDING, JSON.stringify({ id: msg.id, lead_id: msg.lead_id,
+        type: msg.type, at: Date.now() }));
+    } catch (e) {}
   }
 
   function consider(msg, fromStream) {
     if (!msg || msg.type !== 'admission_prompt' || !msg.id) return;
-    var visible = document.visibilityState === 'visible';
-    var delay = visible && pageLead === msg.lead_id ? 0 : visible ? 500 : fromStream ? 1500 : -1;
-    if (delay >= 0) setTimeout(function () { open(msg); }, delay);
+    if (document.visibilityState === 'visible') {
+      // The frame on that lead's own page goes first; any other visible frame next.
+      setTimeout(function () { open(msg); }, pageLead === msg.lead_id ? 0 : 600);
+    } else if (fromStream) {
+      setTimeout(function () { keepForLater(msg); }, 2000);
+    }
+  }
+
+  function resumePending() {
+    if (document.visibilityState !== 'visible') return;
+    var pending = null;
+    try { pending = JSON.parse(localStorage.getItem(PENDING) || 'null'); } catch (e) {}
+    if (!pending || !pending.id) return;
+    if (Date.now() - Number(pending.at || 0) > PENDING_MS || claimed(pending)) {
+      try { localStorage.removeItem(PENDING); } catch (e) {}
+      return;
+    }
+    consider(pending, false);
   }
 
   function readStream(reader) {
@@ -110,6 +153,8 @@
       channel.onmessage = function (e) { consider(e.data, false); };
     }
     tidy();
+    document.addEventListener('visibilitychange', resumePending);
+    resumePending();
     if (navigator.locks && navigator.locks.request) {
       navigator.locks.request('lp-admissions-stream', listen);
     } else {
