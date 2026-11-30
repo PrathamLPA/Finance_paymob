@@ -250,6 +250,8 @@
     state.popup = info.placement !== 'CRM_LEAD_DETAIL_TAB';
     state.leadId = parseInt(opts.ID || opts.lead_id || opts.LEAD_ID || 0, 10);
     if (!state.leadId) {
+      // Opened from the app's menu item: an administrator gets the setup page.
+      if (BX24.isAdmin && BX24.isAdmin()) { location.replace('/b24/install'); return; }
       $('list').innerHTML = '<div class="empty-state">Open a lead and use its <b>Admissions</b> tab.</div>';
       $('sub').textContent = '';
       fit();
