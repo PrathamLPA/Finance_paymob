@@ -98,10 +98,12 @@ FIELDS: tuple[AdmissionField, ...] = (
     AdmissionField(
         "exam_voucher_cost", "Exam voucher cost (AED)", "money",
         lead_code="UF_CRM_1793426068518", deal_code="UF_CRM_6B056E3A92DC1",
+        required=False,
     ),
     AdmissionField(
         "exam_kit_cost", "Exam kit / study material cost (AED)", "money",
         lead_code="UF_CRM_1793426151816", deal_code="UF_CRM_6B056E4E8844E",
+        required=False,
     ),
 )
 

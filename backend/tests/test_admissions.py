@@ -186,12 +186,19 @@ async def test_integrations_and_people_outside_the_pilot_get_no_popup(db_session
     assert (await service.products_changed(306, 7))["status"] == "not_prompted"
 
 
-async def test_no_open_tab_falls_back_to_a_bitrix_notification(db_session, admissions_on):
+async def test_no_open_tab_sends_no_notification_for_new_courses(db_session, admissions_on):
     bitrix = _products(307, (1420, "ACCA"))
+    before = len(bitrix._mock_notifications)
     result = await AdmissionService(db_session).products_changed(307, 7)
-    assert result["delivery"] == "notification"
-    note = bitrix._mock_notifications[-1]
-    assert note["user_id"] == 7 and "/crm/lead/details/307/" in note["message"]
+    assert result["delivery"] == "no_listener"
+    assert len(bitrix._mock_notifications) == before
+
+
+def test_exam_costs_are_optional():
+    values, _ = af.clean_values({k: v for k, v in FULL.items() if "exam" not in k})
+    assert af.missing(values) == []
+    required = {f["key"]: f["required"] for f in af.definitions()}
+    assert required["exam_voucher_cost"] is False and required["exam_kit_cost"] is False
 
 
 # ── Deal Won hold ─────────────────────────────────────────────────────────────

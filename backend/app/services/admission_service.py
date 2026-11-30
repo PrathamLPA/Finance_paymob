@@ -392,6 +392,11 @@ class AdmissionService:
         if admission_push.publish(user_id, message):
             logger.info("Admissions: popup sent | lead=%s user=%s", lead_id, user_id)
             return "popup"
+        if reason != "payment":
+            # New courses: the popup only. No Bitrix notification; the Admissions tab
+            # shows what is missing, and the payment step will remind the owner.
+            logger.info("Admissions: no open Bitrix tab, no popup | lead=%s user=%s", lead_id, user_id)
+            return "no_listener"
         portal = _portal_host(self.settings)
         names = ", ".join(c["name"] for c in missing[:5])
         link = f"https://{portal}/crm/lead/details/{int(lead_id)}/" if portal else ""
@@ -437,7 +442,8 @@ class AdmissionService:
                 agent = int(lead.get("ASSIGNED_BY_ID") or 0) or None
             except Exception:
                 logger.warning("Admissions: could not read lead owner | lead=%s", lead_id)
-            if agent and int(agent) not in self.skip_user_ids():
+            # Only the lead's owner, and only when they are in the pilot (or no pilot is set).
+            if agent and self.may_prompt(agent):
                 missing = [c for c in view["courses"] if not c["complete"]]
                 await self.prompt(lead_id, agent, missing, reason="payment")
         logger.info(
