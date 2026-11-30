@@ -262,6 +262,23 @@ class Settings(BaseSettings):
     )
     # Optional default enum IDs for those selects (leave empty to skip inventing values)
     bitrix_complete_training_mode_enum: str = ""
+    # ── Admission details per course (Bitrix local app "Admissions") ──
+    # Master switch. Off: the tab, popup, Deal Won hold and Ops-card fill all do nothing.
+    admissions_enabled: bool = False
+    # Stop the payment follow-up before Deal Won while a course has missing details.
+    admissions_hold_deal_won: bool = True
+    # Lead field the app fills when every course is complete (make it "required at
+    # the Deal Won stage" in Bitrix). Empty = not written.
+    bitrix_field_admission_status: str = ""
+    # Bitrix users whose own writes never open a popup (integrations, robots).
+    admissions_skip_user_ids: str = "1,31,118620"
+    # Local app identity: app.info for a visitor's token must name this client ID.
+    b24_app_client_id: str = ""
+    # application_token Bitrix sends with the app's events. Empty = the first event
+    # from our portal is trusted and its token kept (then every event must match).
+    b24_app_application_token: str = ""
+    # Seconds to gather one save's burst of lead events before looking at the products.
+    admissions_event_debounce_seconds: float = 2.5
     bitrix_complete_industry_domain_enum: str = ""
     bitrix_complete_department_enum: str = ""
     bitrix_complete_mode_of_training_enum: str = ""

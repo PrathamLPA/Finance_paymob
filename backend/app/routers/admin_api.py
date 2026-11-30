@@ -556,3 +556,53 @@ def restore_terms(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _terms_item(service, row, with_content=True)
+
+
+class AdmissionsBody(BaseModel):
+    popup_enabled: bool | None = None
+    pilot_user_ids: list[int] | None = Field(default=None, max_length=500)
+
+
+@router.get("/admissions")
+def get_admissions(
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """Switches and live state of the Bitrix "Admissions" app."""
+    from app.models.lead_admission import LeadAdmission, LeadAdmissionState
+    from app.services.admission_service import AdmissionService
+
+    info = AdmissionService(db).switches()
+    info["leads_with_details"] = db.scalar(
+        select(func.count(func.distinct(LeadAdmission.lead_id)))
+    ) or 0
+    info["leads_waiting"] = db.scalar(
+        select(func.count()).select_from(LeadAdmissionState).where(
+            LeadAdmissionState.hold_status == "held"
+        )
+    ) or 0
+    held = db.scalars(
+        select(LeadAdmissionState)
+        .where(LeadAdmissionState.hold_status == "held")
+        .order_by(LeadAdmissionState.held_at.desc())
+        .limit(50)
+    ).all()
+    info["waiting"] = [
+        {"lead_id": row.lead_id, "held_at": _iso(row.held_at)} for row in held
+    ]
+    return info
+
+
+@router.put("/admissions")
+def put_admissions(
+    body: AdmissionsBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services.admission_service import AdmissionService
+
+    return AdmissionService(db).set_switches(
+        popup_enabled=body.popup_enabled,
+        pilot_user_ids=body.pilot_user_ids,
+        staff_id=admin.id,
+    )

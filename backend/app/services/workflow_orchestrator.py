@@ -2386,6 +2386,77 @@ class WorkflowOrchestrator:
                     workflow.bitrix_lead_id,
                 )
 
+        await self._deal_won_steps(
+            workflow,
+            cp,
+            first_payment=first_payment,
+            invoice_synced=invoice_synced,
+            skip_deals=skip_deals,
+            dev_simulate=dev_simulate,
+        )
+
+        try:
+            if not cp.done("threshold"):
+                await self.threshold_service.apply_after_payment(
+                    workflow,
+                    latest_transaction_id=transaction.transaction_id,
+                )
+                cp.mark("threshold")
+        except Exception:
+            self._problem("The payment stage move in Bitrix failed")
+            logger.exception(
+                "Failed to apply payment threshold for lead %s",
+                workflow.bitrix_lead_id,
+            )
+
+        self.db.commit()
+        if not dev_simulate:
+            record_outcome(self.db, transaction, self.last_problems)
+        self.db.refresh(workflow)
+        return workflow
+
+    async def _deal_won_steps(
+        self,
+        workflow: CustomerWorkflow,
+        cp: Any,
+        *,
+        first_payment: bool,
+        invoice_synced: bool,
+        skip_deals: bool,
+        dev_simulate: bool,
+    ) -> None:
+        """Fill the lead's Deal Won fields, convert (when the backend owns it) and fire the
+        trigger that moves the lead on to Deal Won.
+
+        While a course on the lead still has missing admission details this stops before
+        any of it (payment, invoice and receipt are already done) and the agent is told.
+        The agent's last save in the Admissions tab runs it again.
+        """
+        if first_payment and not skip_deals and not dev_simulate and not cp.done("trigger"):
+            from app.services.admission_service import AdmissionService
+
+            admissions = AdmissionService(self.db, self.settings, self.bitrix)
+            if await admissions.hold_if_incomplete(workflow.bitrix_lead_id):
+                cp.set_meta(admission_hold=True, invoice_synced=invoice_synced)
+                logger.info(
+                    "Deal Won waits for admission details | lead=%s", workflow.bitrix_lead_id
+                )
+                return
+            try:
+                fields = await admissions.lead_fields(workflow.bitrix_lead_id)
+                if fields:
+                    await self.bitrix.update_lead_fields(workflow.bitrix_lead_id, fields)
+                    logger.info(
+                        "Admission details written to the lead | lead=%s fields=%s",
+                        workflow.bitrix_lead_id,
+                        len(fields),
+                    )
+            except Exception:
+                self._problem("Admission details were not copied to the Bitrix lead")
+                logger.exception(
+                    "Admission details not written to lead %s", workflow.bitrix_lead_id
+                )
+
         # After invoice PDF attach, refill empty Complete-lead fields.
         # Lead→Sales convert: backend when flag is true; otherwise Bitrix automation.
         if first_payment and not skip_deals and not dev_simulate:
@@ -2485,25 +2556,52 @@ class WorkflowOrchestrator:
                     workflow.bitrix_lead_id,
                 )
 
-        try:
-            if not cp.done("threshold"):
-                await self.threshold_service.apply_after_payment(
-                    workflow,
-                    latest_transaction_id=transaction.transaction_id,
-                )
-                cp.mark("threshold")
-        except Exception:
-            self._problem("The payment stage move in Bitrix failed")
-            logger.exception(
-                "Failed to apply payment threshold for lead %s",
-                workflow.bitrix_lead_id,
-            )
+    async def release_admission_hold(self, lead_id: int) -> list[str]:
+        """Every course now has its details: finish the Deal Won steps a payment left waiting."""
+        from app.models.payment_transaction import PaymentTransaction
+        from app.services.admission_service import AdmissionService
+        from app.services.payment_followup import Checkpoints
 
+        admissions = AdmissionService(self.db, self.settings, self.bitrix)
+        self.last_problems = []
+        workflow = self.get_workflow_by_lead(int(lead_id))
+        target = None
+        if workflow is not None:
+            transactions = self.db.scalars(
+                select(PaymentTransaction)
+                .where(PaymentTransaction.workflow_id == workflow.id)
+                .order_by(PaymentTransaction.id.desc())
+            ).all()
+            for txn in transactions:
+                cp = Checkpoints(self.db, txn)
+                if cp.meta.get("admission_hold") and not cp.done("trigger"):
+                    target = txn
+                    break
+        if workflow is None or target is None:
+            logger.info("Admission hold released with nothing waiting | lead=%s", lead_id)
+            admissions.mark_released(int(lead_id), True)
+            return []
+
+        cp = Checkpoints(self.db, target)
+        meta = cp.meta
+        cp.set_meta(admission_hold=False)
+        logger.info(
+            "Admission details complete; finishing Deal Won | lead=%s txn=%s",
+            lead_id,
+            target.transaction_id,
+        )
+        await self._deal_won_steps(
+            workflow,
+            cp,
+            first_payment=True,
+            invoice_synced=bool(meta.get("invoice_synced")) or cp.done("invoice"),
+            skip_deals=bool(meta.get("skip_deals")),
+            dev_simulate=False,
+        )
+        held_again = bool(cp.meta.get("admission_hold"))
+        admissions.mark_released(int(lead_id), not held_again and not self.last_problems)
         self.db.commit()
-        if not dev_simulate:
-            record_outcome(self.db, transaction, self.last_problems)
-        self.db.refresh(workflow)
-        return workflow
+        return list(self.last_problems)
 
     def _student_context_from_workflow(self, workflow: CustomerWorkflow) -> dict[str, Any]:
         """Build Complete-lead context with student identity from terms acceptance."""
@@ -2864,11 +2962,23 @@ class WorkflowOrchestrator:
                         workflow.bitrix_lead_id,
                     )
 
+            from app.services.admission_service import AdmissionService
+
+            admissions = AdmissionService(self.db, self.settings, self.bitrix)
+            lead_for_ops = workflow.bitrix_lead_id
+            currency_for_ops = workflow.currency or self.settings.default_currency or "AED"
+
+            async def admission_fields_for(products: list[dict[str, Any]]) -> dict[str, Any]:
+                return await admissions.deal_fields_for_rows(
+                    lead_for_ops, products, currency=currency_for_ops
+                )
+
             b2c_ids = await self.bitrix.create_b2c_ops_deals_from_sales(
                 sales_deal_id=sales_id,
                 lead_id=workflow.bitrix_lead_id,
                 context=context,
                 assignee_user_ids=assignee_user_ids,
+                extra_fields_for=admission_fields_for,
             )
             if b2c_ids:
                 self._remember_b2c_deal_ids(workflow, b2c_ids)

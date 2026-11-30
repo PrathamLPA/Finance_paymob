@@ -125,6 +125,7 @@ class BitrixIntegration(Protocol):
         lead_id: int,
         context: dict[str, Any] | None = None,
         assignee_user_ids: list[int] | None = None,
+        extra_fields_for: Any = None,
     ) -> list[int]: ...
 
     async def attach_invoice_reference(self, deal_id: int, invoice: InvoiceReference) -> None: ...

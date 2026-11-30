@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.routers import (
     admin_api,
     approval_api,
+    b24_app,
     cash_api,
     dev,
     health,
@@ -138,7 +139,15 @@ app = FastAPI(
 async def security_headers(request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path.startswith("/b24/"):
+        # The Admissions app runs inside Bitrix: only our portal may frame it.
+        portal = b24_app.portal_host()
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            f"frame-ancestors https://{portal}" if portal else "frame-ancestors 'none'",
+        )
+    else:
+        response.headers.setdefault("X-Frame-Options", "DENY")
     # Payment and approval links carry a secret in the address; never send it onward.
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if _is_production:
@@ -172,6 +181,7 @@ app.include_router(health.router)
 app.include_router(webhooks.router)
 app.include_router(payment_api.router)
 app.include_router(approval_api.router)
+app.include_router(b24_app.router)
 app.include_router(staff_auth.router)
 app.include_router(cash_api.router)
 app.include_router(admin_api.router)

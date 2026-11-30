@@ -1270,6 +1270,10 @@ def build_deal_payment_fields_from_lead(
     return fields
 
 
+# crm.lead.fields / crm.deal.fields list options, per process: method -> (at, map).
+_ENUM_CACHE: dict[str, tuple[float, dict[str, dict[str, str]]]] = {}
+
+
 class BitrixApiError(RuntimeError):
     """A Bitrix REST call failed; carries the reason Bitrix put in the body."""
 
@@ -1700,6 +1704,7 @@ class MockBitrixClient:
         lead_id: int,
         context: dict[str, Any] | None = None,
         assignee_user_ids: list[int] | None = None,
+        extra_fields_for: Any = None,
     ) -> list[int]:
         pipeline = (self.settings.bitrix_b2c_pipeline_id or "").strip()
         if not pipeline:
@@ -1746,6 +1751,8 @@ class MockBitrixClient:
                 "COMPANY_ID": sales.get("COMPANY_ID"),
             }
             deal.update(build_deal_payment_fields_from_lead(self.settings, sales, context))
+            if extra_fields_for is not None and products:
+                deal.update(await extra_fields_for(products) or {})
             if unit_price:
                 deal["OPPORTUNITY"] = unit_price
             orig = (self.settings.bitrix_field_original_deal_id or "").strip()
@@ -2234,6 +2241,21 @@ class MockBitrixClient:
         )
         logger.info("[MockBitrix] Mail '%s' to %s from %s", subject, to_email, sender)
         return True
+
+    async def get_entity_enum_ids(self, entity: str) -> dict[str, dict[str, str]]:
+        """{field_code: {label_lower: option_id}} for the admission choice fields."""
+        from app.services.admission_fields import FIELDS
+
+        out: dict[str, dict[str, str]] = {}
+        for spec in FIELDS:
+            if spec.kind != "select":
+                continue
+            code = spec.lead_code if entity == "lead" else spec.deal_code
+            out[code] = {
+                option.lower(): f"{entity}-{spec.key}-{index}"
+                for index, option in enumerate(spec.options)
+            }
+        return out
 
     async def notify_user(self, *, user_id: int, message: str) -> bool:
         self._mock_notifications.append({"user_id": user_id, "message": message})
@@ -3230,6 +3252,7 @@ class RealBitrixClient:
         lead_id: int,
         context: dict[str, Any] | None = None,
         assignee_user_ids: list[int] | None = None,
+        extra_fields_for: Any = None,
     ) -> list[int]:
         """Create one B2C Ops deal per Sales product unit (qty expands to N cards)."""
         pipeline = (self.settings.bitrix_b2c_pipeline_id or "").strip()
@@ -3310,6 +3333,16 @@ class RealBitrixClient:
             # Payment UFs + invoice/proof files from lead (post-payment) or Sales.
             fields.update(payment_fields)
             fields.update(file_fields)
+            # This course's admission details (start date, mode, timing, costs...).
+            if extra_fields_for is not None and products:
+                try:
+                    fields.update(await extra_fields_for(products) or {})
+                except Exception:
+                    logger.exception(
+                        "Admission details not added to Ops card | sales=%s course=%s",
+                        sales_deal_id,
+                        course_name,
+                    )
             if unit_price:
                 fields["OPPORTUNITY"] = unit_price
             orig = (self.settings.bitrix_field_original_deal_id or "").strip()
@@ -4776,6 +4809,33 @@ class RealBitrixClient:
                 str(result)[:300],
             )
         return success
+
+    async def get_entity_enum_ids(self, entity: str) -> dict[str, dict[str, str]]:
+        """{field_code: {label_lower: option_id}} for every list field of leads or deals.
+
+        One crm.lead.fields / crm.deal.fields call, kept for an hour per process.
+        """
+        import time as _time
+
+        method = "crm.lead.fields" if entity == "lead" else "crm.deal.fields"
+        cached = _ENUM_CACHE.get(method)
+        if cached and _time.monotonic() - cached[0] < 3600:
+            return cached[1]
+        fields = await self._call(method, {})
+        out: dict[str, dict[str, str]] = {}
+        for code, meta in (fields or {}).items():
+            if not isinstance(meta, dict):
+                continue
+            items = meta.get("items") or []
+            if not isinstance(items, list) or not items:
+                continue
+            out[str(code)] = {
+                str(item.get("VALUE") or "").strip().lower(): str(item.get("ID"))
+                for item in items
+                if isinstance(item, dict) and item.get("ID") is not None
+            }
+        _ENUM_CACHE[method] = (_time.monotonic(), out)
+        return out
 
     async def notify_user(self, *, user_id: int, message: str) -> bool:
         """Bitrix chat notification — works when mail is not available to the webhook."""

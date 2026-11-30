@@ -175,6 +175,8 @@ function SettingsPage() {
         </CardContent>
       </Card>
 
+      <AdmissionsCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Clear {live ? "production" : "test"} payment data</CardTitle>
@@ -210,6 +212,149 @@ function SettingsPage() {
         </Button>
       </div>
     </div>
+  );
+}
+
+type Admissions = {
+  enabled: boolean;
+  popup_enabled: boolean;
+  pilot_user_ids: number[];
+  hold_deal_won: boolean;
+  status_field: string;
+  app_token_known: boolean;
+  agents_listening: number;
+  leads_with_details: number;
+  leads_waiting: number;
+  waiting: { lead_id: number; held_at: string | null }[];
+};
+
+function AdmissionsCard() {
+  const [info, setInfo] = useState<Admissions | null>(null);
+  const [pilot, setPilot] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const res = await api<Admissions>("/api/staff/admin/admissions");
+    setInfo(res);
+    setPilot(res.pilot_user_ids.join(", "));
+  }, []);
+
+  useEffect(() => {
+    load().catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, [load]);
+
+  async function save(body: { popup_enabled?: boolean; pilot_user_ids?: number[] }) {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const res = await api<Admissions>("/api/staff/admin/admissions", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+      setInfo((d) => (d ? { ...d, ...res } : d));
+      setPilot(res.pilot_user_ids.join(", "));
+      setNote("Saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const popup = Boolean(info?.popup_enabled);
+  const ids = pilot
+    .split(/[\s,;]+/)
+    .filter((x) => /^\d+$/.test(x))
+    .map(Number);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Admission details (Bitrix)</CardTitle>
+        <CardDescription>
+          Sales agents fill start date, mode, timing and costs for each course on a lead, in the
+          lead&apos;s Admissions tab or the popup that opens after they save products. Deal Won waits
+          until every course is filled, and each course&apos;s B2C Ops card gets its own details.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        {info && !info.enabled ? (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Switched off on the server. Set ADMISSIONS_ENABLED=true on Railway to turn it on.
+          </p>
+        ) : null}
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-stone-900">
+              Popup after saving products: {info ? (popup ? "On" : "Off") : "Loading..."}
+            </p>
+            <p className="text-sm text-stone-600">
+              Off stops the popup for everyone at once. The tab and the Deal Won check keep working.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={popup}
+            aria-label="Popup after saving products"
+            disabled={busy || !info || !info.enabled}
+            onClick={() => save({ popup_enabled: !popup })}
+            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+              popup ? "bg-teal-800" : "bg-stone-300"
+            }`}
+          >
+            <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${popup ? "translate-x-5" : "translate-x-0"}`} />
+          </button>
+        </div>
+        <div className="space-y-2">
+          <label htmlFor="pilot" className="text-sm font-medium text-stone-900">
+            Pilot: Bitrix user IDs who get the popup (empty = everyone)
+          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              id="pilot"
+              value={pilot}
+              onChange={(e) => setPilot(e.target.value)}
+              placeholder="e.g. 161836, 2241"
+              className="h-9 w-72 max-w-full rounded-md border border-stone-300 px-3 text-sm"
+            />
+            <Button variant="outline" size="sm" disabled={busy || !info} onClick={() => save({ pilot_user_ids: ids })}>
+              Save pilot list
+            </Button>
+          </div>
+          {note ? <p className="text-sm text-emerald-800">{note}</p> : null}
+        </div>
+        {info ? (
+          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+            <div>
+              <dt className="text-stone-500">Agents listening now</dt>
+              <dd className="font-medium text-stone-900">{info.agents_listening}</dd>
+            </div>
+            <div>
+              <dt className="text-stone-500">Leads with details</dt>
+              <dd className="font-medium text-stone-900">{info.leads_with_details}</dd>
+            </div>
+            <div>
+              <dt className="text-stone-500">Paid, waiting for details</dt>
+              <dd className="font-medium text-stone-900">{info.leads_waiting}</dd>
+            </div>
+            <div>
+              <dt className="text-stone-500">Bitrix app linked</dt>
+              <dd className="font-medium text-stone-900">{info.app_token_known ? "Yes" : "Not yet"}</dd>
+            </div>
+          </dl>
+        ) : null}
+        {info && info.waiting.length ? (
+          <p className="text-sm text-stone-600">
+            Waiting leads: {info.waiting.map((w) => w.lead_id).join(", ")}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
 

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admissions setup</title>
+<script src="https://api.bitrix24.com/api/v1/"></script>
+<style>
+  body { margin: 0; padding: 24px; background: #fff; color: #1f2933;
+         font: 14px/1.5 "Helvetica Neue", Arial, sans-serif; }
+  .box { max-width: 720px; }
+  h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; }
+  p { color: #52606d; }
+  label { display: block; font-weight: 600; margin: 16px 0 4px; }
+  input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid #cfd7df; border-radius: 8px; font-size: 14px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  button { height: 40px; border-radius: 8px; border: 1px solid #cfd7df; padding: 0 16px;
+           font-size: 14px; font-weight: 600; cursor: pointer; background: #fff; }
+  .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
+  ol { padding-left: 18px; }
+  li.ok { color: #15803d; } li.bad { color: #b42318; }
+  .hint { font-size: 12px; color: #6b7785; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Admissions setup</h1>
+  <p id="intro">Adds the <b>Admissions</b> tab to every lead, listens for product saves on leads,
+     and turns on the popup for the people listed below.</p>
+  <label for="users">Popup for these Bitrix user IDs (pilot)</label>
+  <input id="users" placeholder="e.g. 161836, 2241">
+  <div class="hint">Leave empty to load the popup for everyone. The tab is always there for every user
+    with access to the app.</div>
+  <div class="row">
+    <button class="primary" id="go">Install / update</button>
+    <button id="off">Remove the popup frame</button>
+  </div>
+  <ol id="log"></ol>
+</div>
+<script>
+(function () {
+  'use strict';
+  var log = document.getElementById('log');
+  function say(text, cls) {
+    var li = document.createElement('li');
+    li.textContent = text;
+    if (cls) li.className = cls;
+    log.appendChild(li);
+  }
+  function call(method, params) {
+    return new Promise(function (resolve) {
+      var late = setTimeout(function () { resolve({ error: 'no answer from Bitrix' }); }, 20000);
+      BX24.callMethod(method, params, function (res) {
+        clearTimeout(late);
+        resolve(res.error() ? { error: String(res.error()) } : { ok: res.data() });
+      });
+    });
+  }
+  var base = location.origin + '/b24/';
+  var tab = base + 'app', worker = base + 'worker', events = base + 'events';
+
+  function unbindWorker() {
+    return call('placement.get', {}).then(function (r) {
+      var rows = (r.ok || []).filter(function (p) { return p.placement === 'PAGE_BACKGROUND_WORKER'; });
+      return rows.reduce(function (chain, p) {
+        return chain.then(function () {
+          var params = { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: p.handler };
+          if (p.userId) params.USER_ID = p.userId;
+          return call('placement.unbind', params);
+        });
+      }, Promise.resolve());
+    }).then(function () {
+      return call('placement.unbind', { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker });
+    });
+  }
+
+  function install() {
+    log.innerHTML = '';
+    var ids = document.getElementById('users').value.split(/[\s,;]+/).filter(function (x) { return /^\d+$/.test(x); });
+    var steps = [
+      ['Remove the old tab', 'placement.unbind', { PLACEMENT: 'CRM_LEAD_DETAIL_TAB', HANDLER: tab }, false],
+      ['Add the Admissions tab on leads', 'placement.bind',
+        { PLACEMENT: 'CRM_LEAD_DETAIL_TAB', HANDLER: tab, TITLE: 'Admissions' }, true],
+      ['Stop old lead events', 'event.unbind', { event: 'ONCRMLEADUPDATE', handler: events }, false],
+      ['Listen for lead saves', 'event.bind', { event: 'ONCRMLEADUPDATE', handler: events }, true]
+    ];
+    var workerOptions = { errorHandlerUrl: base + 'placement-error' };
+    if (ids.length) {
+      ids.forEach(function (id) {
+        steps.push(['Popup frame for user ' + id, 'placement.bind',
+          { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, true]);
+      });
+    } else {
+      steps.push(['Popup frame for everyone', 'placement.bind',
+        { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, OPTIONS: workerOptions }, true]);
+    }
+    var failed = false;
+    unbindWorker().then(function () {
+      say('Removed the old popup frames', 'ok');
+      return steps.reduce(function (chain, s) {
+        return chain.then(function () {
+          if (failed) return;
+          return call(s[1], s[2]).then(function (r) {
+            if (r.error && s[3]) { failed = true; say(s[0] + ': ' + r.error, 'bad'); }
+            else say(s[0] + (r.error ? ' (nothing to do)' : ''), 'ok');
+          });
+        });
+      }, Promise.resolve());
+    }).then(function () {
+      if (failed) { say('Stopped. Nothing else was changed; fix the error and press Install again.', 'bad'); return; }
+      say('Done. Reload Bitrix to see the Admissions tab.', 'ok');
+      try { BX24.installFinish(); } catch (e) {}
+    });
+  }
+
+  function off() {
+    log.innerHTML = '';
+    unbindWorker().then(function () { say('Popup frame removed. The Admissions tab still works.', 'ok'); });
+  }
+
+  BX24.init(function () {
+    if (!BX24.isAdmin()) {
+      document.getElementById('intro').textContent = 'An administrator has to open this page to set up the app.';
+      document.getElementById('go').disabled = true;
+      document.getElementById('off').disabled = true;
+      return;
+    }
+    document.getElementById('go').addEventListener('click', install);
+    document.getElementById('off').addEventListener('click', off);
+  });
+})();
+</script>
+</body>
+</html>

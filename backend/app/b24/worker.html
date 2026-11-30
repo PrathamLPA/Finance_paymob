@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admissions listener</title>
+<script src="https://api.bitrix24.com/api/v1/"></script>
+</head>
+<body>
+<script>
+/*
+ Hidden frame Bitrix loads on every page (and inside every slider) for pilot users.
+ Rules: never call Bitrix on a timer, keep only ONE stream per browser (Web Locks),
+ and let the frame on the lead's own page open the popup when it is visible.
+*/
+(function () {
+  'use strict';
+  var pageLead = 0;
+  var channel = null;
+
+  function token() {
+    return new Promise(function (resolve) {
+      var a = BX24.getAuth();
+      if (a && a.access_token) return resolve(a.access_token);
+      BX24.refreshAuth(function (r) { resolve(r && r.access_token ? r.access_token : ''); });
+    });
+  }
+
+  function open(msg) {
+    var key = 'lp-adm-' + msg.id;
+    try {
+      if (localStorage.getItem(key)) return;          // another frame already opened it
+      localStorage.setItem(key, String(Date.now()));
+    } catch (e) { /* storage blocked: open anyway */ }
+    BX24.openApplication({ lead_id: msg.lead_id, mode: 'popup', bx24_width: 920 }, function () {});
+  }
+
+  function consider(msg, fromStream) {
+    if (!msg || msg.type !== 'admission_prompt' || !msg.id) return;
+    var visible = document.visibilityState === 'visible';
+    var delay = visible && pageLead === msg.lead_id ? 0 : visible ? 500 : fromStream ? 1500 : -1;
+    if (delay >= 0) setTimeout(function () { open(msg); }, delay);
+  }
+
+  function readStream(reader) {
+    var decoder = new TextDecoder();
+    var buffer = '';
+    function pump() {
+      return reader.read().then(function (step) {
+        if (step.done) return;
+        buffer += decoder.decode(step.value, { stream: true });
+        var parts = buffer.split('\n\n');
+        buffer = parts.pop();
+        parts.forEach(function (block) {
+          block.split('\n').forEach(function (line) {
+            if (line.indexOf('data: ') !== 0) return;
+            var msg;
+            try { msg = JSON.parse(line.slice(6)); } catch (e) { return; }
+            if (channel) channel.postMessage(msg);
+            consider(msg, true);
+          });
+        });
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  function listen() {
+    // Resolves never: holding the lock keeps this frame the browser's only listener.
+    return new Promise(function () {
+      function connect(fails) {
+        token().then(function (t) {
+          return fetch('/b24/api/stream', { headers: { 'X-B24-Auth': t }, cache: 'no-store' });
+        }).then(function (res) {
+          if (res.status === 204 || res.status === 503) {
+            setTimeout(function () { connect(0); }, 30 * 60 * 1000);  // not in the pilot / off
+            return;
+          }
+          if (!res.ok || !res.body) throw new Error('stream ' + res.status);
+          return readStream(res.body.getReader()).then(function () { connect(0); });
+        }).catch(function () {
+          var wait = Math.min(60000, 2000 * Math.pow(2, fails));
+          setTimeout(function () { connect(fails + 1); }, wait);
+        });
+      }
+      connect(0);
+    });
+  }
+
+  function tidy() {
+    try {
+      var cutoff = Date.now() - 86400000;
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('lp-adm-') === 0 && Number(localStorage.getItem(k)) < cutoff) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch (e) {}
+  }
+
+  BX24.init(function () {
+    var info = BX24.placement.info() || {};
+    var opts = info.options || {};
+    if (typeof opts === 'string') { try { opts = JSON.parse(opts); } catch (e) { opts = {}; } }
+    var m = String(opts.URI || opts.uri || '').match(/\/crm\/lead\/details\/(\d+)/);
+    pageLead = m ? parseInt(m[1], 10) : 0;
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel('lp-admissions');
+      channel.onmessage = function (e) { consider(e.data, false); };
+    }
+    tidy();
+    if (navigator.locks && navigator.locks.request) {
+      navigator.locks.request('lp-admissions-stream', listen);
+    } else {
+      listen();
+    }
+  });
+})();
+</script>
+</body>
+</html>

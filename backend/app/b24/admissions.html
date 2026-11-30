@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admission details</title>
+<script src="https://api.bitrix24.com/api/v1/"></script>
+<style>
+  :root {
+    --ink: #1f2933; --muted: #6b7785; --line: #e3e8ee; --bg: #f5f7f9; --card: #fff;
+    --brand: #0f766e; --brand-ink: #fff; --ok: #15803d; --ok-bg: #e8f6ee;
+    --warn: #b45309; --warn-bg: #fff4e0; --bad: #b42318; --bad-bg: #fdecea;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 "Helvetica Neue", Arial, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 18px 16px 96px; }
+  h1 { font-size: 19px; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: var(--muted); margin: 0 0 14px; }
+  .banner { border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; font-weight: 500; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn); }
+  .banner.ok { background: var(--ok-bg); color: var(--ok); }
+  .banner.bad { background: var(--bad-bg); color: var(--bad); }
+  .course { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            margin: 0 0 12px; overflow: hidden; }
+  .course-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+                 cursor: pointer; user-select: none; }
+  .course-head h2 { flex: 1; font-size: 15px; margin: 0; font-weight: 600; }
+  .badge { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.miss { background: var(--warn-bg); color: var(--warn); }
+  .chev { color: var(--muted); transition: transform .15s; }
+  .course.closed .chev { transform: rotate(-90deg); }
+  .course.closed .grid { display: none; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px;
+          padding: 4px 16px 16px; border-top: 1px solid var(--line); }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
+  label .req { color: var(--bad); }
+  input, select { width: 100%; height: 38px; padding: 0 10px; font-size: 14px; color: var(--ink);
+                  border: 1px solid #cfd7df; border-radius: 8px; background: #fff; }
+  input:focus, select:focus { outline: 2px solid rgba(15,118,110,.25); border-color: var(--brand); }
+  .field.err input, .field.err select { border-color: var(--bad); }
+  .field .msg { color: var(--bad); font-size: 12px; margin-top: 3px; }
+  .field.empty input, .field.empty select { background: #fffdf7; }
+  .removed { margin-top: 18px; color: var(--muted); font-size: 13px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96);
+         border-top: 1px solid var(--line); padding: 12px 16px; }
+  .bar-in { max-width: 980px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
+  .bar .note { flex: 1; color: var(--muted); font-size: 13px; }
+  button { height: 40px; border-radius: 8px; border: 1px solid transparent; padding: 0 18px;
+           font-size: 14px; font-weight: 600; cursor: pointer; transition: opacity .15s, transform .05s; }
+  button:active { transform: translateY(1px); }
+  button[disabled] { opacity: .55; cursor: default; }
+  .primary { background: var(--brand); color: var(--brand-ink); }
+  .ghost { background: #fff; color: var(--ink); border-color: #cfd7df; }
+  .skeleton { height: 120px; border-radius: 12px; margin-bottom: 12px;
+              background: linear-gradient(90deg, #eef2f5 25%, #f6f8fa 50%, #eef2f5 75%);
+              background-size: 200% 100%; animation: sh 1.2s infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  .empty-state { background: var(--card); border: 1px dashed #cfd7df; border-radius: 12px;
+                 padding: 28px; text-align: center; color: var(--muted); }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.5);
+          border-top-color: #fff; border-radius: 50%; animation: r .7s linear infinite;
+          vertical-align: -2px; margin-right: 6px; }
+  @keyframes r { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">Admission details</h1>
+  <p class="sub" id="sub">Loading the courses on this lead...</p>
+  <div id="banner"></div>
+  <div id="list"><div class="skeleton"></div><div class="skeleton"></div></div>
+  <div id="removed"></div>
+</div>
+<div class="bar" id="bar" hidden>
+  <div class="bar-in">
+    <span class="note" id="note"></span>
+    <button class="ghost" id="skip" hidden>Fill later</button>
+    <button class="primary" id="save">Save details</button>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { leadId: 0, popup: false, data: null, dirty: {} };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function banner(kind, text) {
+    $('banner').innerHTML = text ? '<div class="banner ' + kind + '">' + esc(text) + '</div>' : '';
+  }
+  function fit() { try { BX24.fitWindow(); } catch (e) {} }
+
+  function token(fresh) {
+    return new Promise(function (resolve) {
+      var a = !fresh && BX24.getAuth();
+      if (a && a.access_token) return resolve(a.access_token);
+      BX24.refreshAuth(function (r) { resolve(r && r.access_token ? r.access_token : ''); });
+    });
+  }
+  function api(method, body, retried) {
+    return token(retried).then(function (t) {
+      return fetch('/b24/api/lead/' + state.leadId, {
+        method: method,
+        headers: { 'X-B24-Auth': t, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      });
+    }).then(function (res) {
+      if (res.status === 401 && !retried) return api(method, body, true);
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data.detail || 'Something went wrong, try again');
+        return data;
+      });
+    });
+  }
+
+  function fieldHtml(course, f, errors) {
+    var v = (course.values || {})[f.key] || '';
+    var id = 'f_' + course.key.replace(/[^a-z0-9]/gi, '_') + '_' + f.key;
+    var err = errors && errors[f.key];
+    var input;
+    if (f.kind === 'select') {
+      input = '<select id="' + id + '" data-key="' + esc(f.key) + '"><option value="">Choose...</option>' +
+        f.options.map(function (o) {
+          return '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>';
+        }).join('') + '</select>';
+    } else {
+      var type = f.kind === 'date' ? 'date' : 'text';
+      var extra = f.kind === 'money' ? ' inputmode="decimal" placeholder="0"' :
+        (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '');
+      input = '<input id="' + id + '" type="' + type + '" data-key="' + esc(f.key) + '" value="' +
+        esc(v) + '"' + extra + ' maxlength="255">';
+    }
+    return '<div class="field' + (err ? ' err' : '') + (v ? '' : ' empty') + '">' +
+      '<label for="' + id + '">' + esc(f.label) + (f.required ? ' <span class="req">*</span>' : '') +
+      '</label>' + input + (err ? '<div class="msg">' + esc(err) + '</div>' : '') + '</div>';
+  }
+
+  function render(errors) {
+    var d = state.data;
+    $('title').textContent = d.title || ('Lead ' + d.lead_id);
+    var missing = d.missing_count;
+    var n = d.courses.length;
+    $('sub').textContent = n === 0 ? 'No courses on this lead yet.' :
+      n + ' course' + (n === 1 ? '' : 's') + ' on this lead' +
+      (missing ? ' · ' + missing + ' still need' + (missing === 1 ? 's' : '') + ' details' : ' · all details filled');
+    if (d.held_for_details && missing) {
+      banner('warn', 'Payment is received. Deal Won is waiting for these details: fill them to finish.');
+    } else if (state.popup && missing) {
+      banner('warn', 'Fill the admission details for the course' + (missing === 1 ? '' : 's') + ' below.');
+    } else if (!missing && n) {
+      banner('ok', 'All admission details are filled.');
+    } else { banner('', ''); }
+
+    if (!n) {
+      $('list').innerHTML = '<div class="empty-state">Add the courses in the lead’s Products, ' +
+        'then come back here to fill their details.</div>';
+      $('bar').hidden = true;
+      fit();
+      return;
+    }
+    $('list').innerHTML = d.courses.map(function (c) {
+      var closed = state.popup && c.complete;
+      var badge = c.complete ? '<span class="badge ok">Complete</span>' :
+        '<span class="badge miss">' + c.missing.length + ' missing</span>';
+      return '<section class="course' + (closed ? ' closed' : '') + '" data-course="' + esc(c.key) + '">' +
+        '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge + '</div>' +
+        '<div class="grid">' + d.fields.map(function (f) {
+          return fieldHtml(c, f, errors && errors[c.key]);
+        }).join('') + '</div></section>';
+    }).join('');
+    $('removed').innerHTML = d.removed && d.removed.length ?
+      '<p class="removed">Taken off this lead (details kept): ' +
+      d.removed.map(function (r) { return esc(r.name); }).join(', ') + '</p>' : '';
+    $('bar').hidden = false;
+    $('skip').hidden = !state.popup;
+    $('note').textContent = state.dirty.any ? 'Unsaved changes' : '';
+    fit();
+  }
+
+  function collect() {
+    var out = [];
+    document.querySelectorAll('[data-course]').forEach(function (sec) {
+      var values = {};
+      sec.querySelectorAll('[data-key]').forEach(function (el) { values[el.getAttribute('data-key')] = el.value; });
+      out.push({ key: sec.getAttribute('data-course'), values: values });
+    });
+    return out;
+  }
+
+  function closePopup() { try { BX24.closeApplication(); } catch (e) {} }
+
+  function save() {
+    var btn = $('save');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span>Saving';
+    var sent = collect();
+    api('POST', { courses: sent }).then(function (data) {
+      state.data = data;
+      state.dirty = {};
+      var hasErrors = data.errors && Object.keys(data.errors).length;
+      if (hasErrors) {
+        // Keep what the agent typed in the fields that need fixing.
+        data.courses.forEach(function (c) {
+          var bad = data.errors[c.key];
+          var mine = sent.filter(function (s) { return s.key === c.key; })[0];
+          if (!bad || !mine) return;
+          Object.keys(bad).forEach(function (k) { c.values[k] = mine.values[k]; });
+        });
+      }
+      render(data.errors);
+      if (hasErrors) { banner('bad', 'Some values need fixing (marked in red).'); return; }
+      if (data.all_complete) {
+        banner('ok', data.released ? 'Saved. All details are filled, so the lead now moves on to Deal Won.' :
+          'Saved. All admission details are filled.');
+        if (state.popup) setTimeout(closePopup, 1400);
+      } else {
+        banner('ok', 'Saved. ' + data.missing_count + (data.missing_count === 1 ? ' course still needs' :
+          ' courses still need') + ' details.');
+      }
+    }).catch(function (e) {
+      banner('bad', e.message || 'Could not save, try again.');
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = 'Save details';
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var head = e.target.closest('.course-head');
+    if (head) { head.parentNode.classList.toggle('closed'); fit(); }
+  });
+  document.addEventListener('input', function () {
+    state.dirty.any = true;
+    $('note').textContent = 'Unsaved changes';
+  });
+  $('save').addEventListener('click', save);
+  $('skip').addEventListener('click', closePopup);
+
+  BX24.init(function () {
+    var info = BX24.placement.info() || {};
+    var opts = info.options || {};
+    if (typeof opts === 'string') { try { opts = JSON.parse(opts); } catch (e) { opts = {}; } }
+    state.popup = info.placement !== 'CRM_LEAD_DETAIL_TAB';
+    state.leadId = parseInt(opts.ID || opts.lead_id || opts.LEAD_ID || 0, 10);
+    if (!state.leadId) {
+      $('list').innerHTML = '<div class="empty-state">Open a lead and use its <b>Admissions</b> tab.</div>';
+      $('sub').textContent = '';
+      fit();
+      return;
+    }
+    api('GET').then(function (data) { state.data = data; render(); })
+      .catch(function (e) {
+        $('list').innerHTML = '';
+        $('sub').textContent = '';
+        banner('bad', e.message || 'Could not load the courses.');
+        fit();
+      });
+  });
+})();
+</script>
+</body>
+</html>
