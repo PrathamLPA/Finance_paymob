@@ -392,29 +392,10 @@ class AdmissionService:
         if admission_push.publish(user_id, message):
             logger.info("Admissions: popup sent | lead=%s user=%s", lead_id, user_id)
             return "popup"
-        if reason != "payment":
-            # New courses: the popup only. No Bitrix notification; the Admissions tab
-            # shows what is missing, and the payment step will remind the owner.
-            logger.info("Admissions: no open Bitrix tab, no popup | lead=%s user=%s", lead_id, user_id)
-            return "no_listener"
-        portal = _portal_host(self.settings)
-        names = ", ".join(c["name"] for c in missing[:5])
-        link = f"https://{portal}/crm/lead/details/{int(lead_id)}/" if portal else ""
-        lead_ref = f"[URL={link}]lead {lead_id}[/URL]" if link else f"lead {lead_id}"
-        if reason == "payment":
-            text = (
-                f"Payment received on {lead_ref}. Fill the admission details for {names} "
-                "in the Admissions tab to finish Deal Won."
-            )
-        else:
-            text = f"Fill the admission details for {names} on {lead_ref} (Admissions tab)."
-        try:
-            await self.bitrix.notify_user(user_id=int(user_id), message=text)
-            logger.info("Admissions: notification sent | lead=%s user=%s", lead_id, user_id)
-            return "notification"
-        except Exception:
-            logger.exception("Admissions: could not notify user %s | lead=%s", user_id, lead_id)
-            return "failed"
+        # Popup only, never a Bitrix notification. With no Bitrix tab open nothing is
+        # sent; the Admissions tab shows what is missing.
+        logger.info("Admissions: no open Bitrix tab, no popup | lead=%s user=%s", lead_id, user_id)
+        return "no_listener"
 
     # ── Deal Won hold ─────────────────────────────────────────────────────────
     async def hold_if_incomplete(self, lead_id: int) -> bool:
@@ -515,8 +496,3 @@ class AdmissionService:
                 )
         return {}
 
-
-def _portal_host(settings: Settings) -> str:
-    from urllib.parse import urlsplit
-
-    return (urlsplit(settings.bitrix24_webhook_url or "").hostname or "").lower()

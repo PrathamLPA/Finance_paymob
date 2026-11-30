@@ -232,6 +232,8 @@ async def test_deal_won_waits_for_details_and_goes_on_after_the_last_save(db_ses
     settings.bitrix_invoice_sent_trigger_url = "https://bitrix.test/rest/trigger/?target=LEAD_{{ID}}"
     settings.bitrix_backend_convert_lead_to_sales = False
     workflow, txn = _paid(db_session, 310)
+    queue = admission_push.subscribe(7)
+    notes_before = len(bitrix._mock_notifications)
 
     await WorkflowOrchestrator(db_session, settings).apply_recorded_payment(
         workflow, txn, amount=Decimal("1000.00"), currency="AED"
@@ -239,7 +241,11 @@ async def test_deal_won_waits_for_details_and_goes_on_after_the_last_save(db_ses
     assert 310 not in bitrix._mock_invoice_sent_triggers
     state = db_session.get(LeadAdmissionState, 310)
     assert state.hold_status == "held"
-    assert any(n["user_id"] == 7 and "Payment received" in n["message"] for n in bitrix._mock_notifications)
+    # The owner gets the popup (reason: payment), never a Bitrix notification.
+    assert '"reason":"payment"' in queue.get_nowait()
+    assert not any(
+        "admission" in n["message"].lower() for n in bitrix._mock_notifications[notes_before:]
+    )
 
     view = await AdmissionService(db_session).save(
         310, [{"key": "p:1420", "values": FULL}], user_id=7, user_name="Asha"
