@@ -29,8 +29,9 @@
      and turns on the popup for the people listed below.</p>
   <label for="users">Popup for these Bitrix user IDs (pilot)</label>
   <input id="users" placeholder="e.g. 161836, 2241">
-  <div class="hint">Leave empty to load the popup for everyone. The tab is always there for every user
-    with access to the app.</div>
+  <div class="hint">Leave empty to set the popup up for every active employee (one setting per person;
+    run it again after new people join). The tab is always there for every user with access to the app.</div>
+  <p id="status" class="hint">Checking the popup frame...</p>
   <div class="row">
     <button class="primary" id="go">Install / update</button>
     <button id="off">Remove the popup frame</button>
@@ -74,9 +75,38 @@
     });
   }
 
+  // Every active employee (not extranet). Bitrix loads the hidden popup frame only for
+  // users it is bound to, so "everyone" means one binding per employee.
+  function allEmployees() {
+    return new Promise(function (resolve) {
+      var ids = [];
+      BX24.callMethod('user.get', { FILTER: { ACTIVE: true, USER_TYPE: 'employee' } }, function page(res) {
+        if (res.error()) { resolve(ids); return; }
+        (res.data() || []).forEach(function (u) { if (u.ID) ids.push(parseInt(u.ID, 10)); });
+        if (res.more()) res.next(); else resolve(ids);
+      });
+    });
+  }
+
+  function showStatus() {
+    call('placement.get', {}).then(function (r) {
+      var rows = (r.ok || []).filter(function (p) { return p.placement === 'PAGE_BACKGROUND_WORKER'; });
+      var users = rows.filter(function (p) { return p.userId; }).length;
+      var shared = rows.length - users;
+      document.getElementById('status').textContent = rows.length
+        ? 'Popup frame is set up for ' + users + ' user' + (users === 1 ? '' : 's') +
+          (shared ? ' (plus ' + shared + ' without a user, which Bitrix does not load)' : '') + '.'
+        : 'The popup frame is not set up for anyone yet.';
+    });
+  }
+
   function install() {
     log.innerHTML = '';
-    var ids = document.getElementById('users').value.split(/[\s,;]+/).filter(function (x) { return /^\d+$/.test(x); });
+    var typed = document.getElementById('users').value.split(/[\s,;]+/).filter(function (x) { return /^\d+$/.test(x); });
+    (typed.length ? Promise.resolve(typed) : allEmployees()).then(function (ids) { run(ids, !typed.length); });
+  }
+
+  function run(ids, everyone) {
     var steps = [
       ['Remove the old tab', 'placement.unbind', { PLACEMENT: 'CRM_LEAD_DETAIL_TAB', HANDLER: tab }, false],
       ['Add the Admissions tab on leads', 'placement.bind',
@@ -85,15 +115,15 @@
       ['Listen for lead saves', 'event.bind', { event: 'ONCRMLEADUPDATE', handler: events }, true]
     ];
     var workerOptions = { errorHandlerUrl: base + 'placement-error' };
-    if (ids.length) {
-      ids.forEach(function (id) {
-        steps.push(['Popup frame for user ' + id, 'placement.bind',
-          { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, true]);
-      });
-    } else {
-      steps.push(['Popup frame for everyone', 'placement.bind',
-        { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, OPTIONS: workerOptions }, true]);
+    if (!ids.length) {
+      say('No users found to set the popup up for.', 'bad');
+      return;
     }
+    var bound = 0;
+    ids.forEach(function (id) {
+      steps.push([everyone ? null : 'Popup frame for user ' + id, 'placement.bind',
+        { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, false]);
+    });
     var failed = false;
     unbindWorker().then(function () {
       say('Removed the old popup frames', 'ok');
@@ -101,6 +131,8 @@
         return chain.then(function () {
           if (failed) return;
           return call(s[1], s[2]).then(function (r) {
+            if (s[1] === 'placement.bind' && s[2].PLACEMENT === 'PAGE_BACKGROUND_WORKER' && !r.error) bound++;
+            if (!s[0]) return;  // one line for all users, below
             if (r.error && s[3]) { failed = true; say(s[0] + ': ' + r.error, 'bad'); }
             else say(s[0] + (r.error ? ' (nothing to do)' : ''), 'ok');
           });
@@ -108,7 +140,9 @@
       }, Promise.resolve());
     }).then(function () {
       if (failed) { say('Stopped. Nothing else was changed; fix the error and press Install again.', 'bad'); return; }
-      say('Done. Reload Bitrix to see the Admissions tab.', 'ok');
+      if (everyone) say('Popup frame for ' + bound + ' of ' + ids.length + ' employees', bound ? 'ok' : 'bad');
+      say('Done. Everyone has to reload Bitrix once. New employees: press Install / update again.', 'ok');
+      showStatus();
       try { BX24.installFinish(); } catch (e) {}
     });
   }
@@ -127,6 +161,7 @@
     }
     document.getElementById('go').addEventListener('click', install);
     document.getElementById('off').addEventListener('click', off);
+    showStatus();
   });
 })();
 </script>
