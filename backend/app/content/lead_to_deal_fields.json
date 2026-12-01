@@ -1,0 +1,1496 @@
+{
+ "UF_CRM_1584704328": {
+  "deal": "UF_CRM_5E75FC2C28D25",
+  "label": "Course Interested In (Use this Field only, and not \"Course Title\" Field",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1601116063616": {
+  "deal": "UF_CRM_5F6F32C156156",
+  "label": "Amount",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1615455471368": {
+  "deal": "UF_CRM_6049FD00DEF94",
+  "label": "EnquiryType",
+  "type": "enumeration",
+  "why": "values 63/63, same name"
+ },
+ "UF_CRM_1684372422012": {
+  "deal": "UF_CRM_6465989D6DE5A",
+  "label": "Closing  Date",
+  "type": "date",
+  "why": "values 147/150, same name"
+ },
+ "UF_CRM_1684372587728": {
+  "deal": "UF_CRM_6465989D87575",
+  "label": "Comment",
+  "type": "string",
+  "why": "values 144/150, same name"
+ },
+ "UF_CRM_1684372599693": {
+  "deal": "UF_CRM_6465989D94CFC",
+  "label": "Comment 1",
+  "type": "string",
+  "why": "values 64/78, same name"
+ },
+ "UF_CRM_1684372624965": {
+  "deal": "UF_CRM_6465989DA23A7",
+  "label": "Comment 1 Date",
+  "type": "date",
+  "why": "values 61/75, same name"
+ },
+ "UF_CRM_1684372641437": {
+  "deal": "UF_CRM_6465989DAF508",
+  "label": "Comment 2",
+  "type": "string",
+  "why": "values 42/52, same name"
+ },
+ "UF_CRM_1684372656743": {
+  "deal": "UF_CRM_6465989DBFB8F",
+  "label": "Comment 2 Date",
+  "type": "date",
+  "why": "values 42/50, same name"
+ },
+ "UF_CRM_1684372677001": {
+  "deal": "UF_CRM_6465989DCA2F6",
+  "label": "Comment 3",
+  "type": "string",
+  "why": "values 31/34, same name"
+ },
+ "UF_CRM_1684372689311": {
+  "deal": "UF_CRM_6465989DD76C1",
+  "label": "Comment 3 Date",
+  "type": "date",
+  "why": "values 30/33, same name"
+ },
+ "UF_CRM_1684372701666": {
+  "deal": "UF_CRM_6465989DE2EEA",
+  "label": "Comment 4",
+  "type": "string",
+  "why": "values 21/24, same name"
+ },
+ "UF_CRM_1684372713711": {
+  "deal": "UF_CRM_6465989DF1CA3",
+  "label": "Comment 4 Date",
+  "type": "date",
+  "why": "values 21/24, same name"
+ },
+ "UF_CRM_1684372737584": {
+  "deal": "UF_CRM_6465989E08EE8",
+  "label": "Number of Participants",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684372786609": {
+  "deal": "UF_CRM_6465989E12E11",
+  "label": "Training Mode",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1684373226991": {
+  "deal": "UF_CRM_6465989EB6624",
+  "label": "Training investment breakdown structure",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373253446": {
+  "deal": "UF_CRM_6465989EC1280",
+  "label": "Terms & Conditions",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373275917": {
+  "deal": "UF_CRM_6465989ECBE60",
+  "label": "Proposal sent",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373440717": {
+  "deal": "UF_CRM_6465989ED5F63",
+  "label": "Expiration Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373502380": {
+  "deal": "UF_CRM_1684377285697",
+  "label": "Address Line 1",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373540492": {
+  "deal": "UF_CRM_1684377301602",
+  "label": "Address Line 2",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373561853": {
+  "deal": "UF_CRM_6465989EE091F",
+  "label": "Proforma Invoice sent",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373675060": {
+  "deal": "UF_CRM_1684377400090",
+  "label": "Description",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373715075": {
+  "deal": "UF_CRM_1684377242537",
+  "label": "Due date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373743051": {
+  "deal": "UF_CRM_1684377266689",
+  "label": "Roll No",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373768540": {
+  "deal": "UF_CRM_1684377359172",
+  "label": "Message for customer",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684373846380": {
+  "deal": "UF_CRM_1684376313437",
+  "label": "Payment Installment 1",
+  "type": "money",
+  "why": "values 149/150, same name"
+ },
+ "UF_CRM_1684373954405": {
+  "deal": "UF_CRM_1684376413205",
+  "label": "Payment 1 Mode",
+  "type": "enumeration",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1684373986749": {
+  "deal": "UF_CRM_1684376335077",
+  "label": "Payment Installment 1 Date",
+  "type": "date",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1684374103659": {
+  "deal": "UF_CRM_1684376704268",
+  "label": "Payment 2 Mode",
+  "type": "enumeration",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1684374142163": {
+  "deal": "UF_CRM_1684376591204",
+  "label": "Payment Installment 2 Due Date",
+  "type": "date",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1684374256836": {
+  "deal": "UF_CRM_1684376551228",
+  "label": "Payment 3 Mode",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684374296635": {
+  "deal": "UF_CRM_1684376475940",
+  "label": "Payment Installment 3 Due Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684374451274": {
+  "deal": "UF_CRM_1684376963627",
+  "label": "Payment 4 Mode",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684374497754": {
+  "deal": "UF_CRM_1684376877789",
+  "label": "Payment Installment 4 Due Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684374566210": {
+  "deal": "UF_CRM_6465989F6E0EB",
+  "label": "Number Of Installments",
+  "type": "enumeration",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1684374599490": {
+  "deal": "UF_CRM_1684376291062",
+  "label": "Total  Amount",
+  "type": "money",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1684374778170": {
+  "deal": "UF_CRM_6465989F7ACDF",
+  "label": "Deal Lost Reason",
+  "type": "enumeration",
+  "why": "values 20/21, same name"
+ },
+ "UF_CRM_1684374827905": {
+  "deal": "UF_CRM_1684377574417",
+  "label": "Other Reason  For Deal Cancelled",
+  "type": "string",
+  "why": "values 22/22, same name"
+ },
+ "UF_CRM_1684380172": {
+  "deal": "UF_CRM_1684376450460",
+  "label": "Payment Installment 2",
+  "type": "money",
+  "why": "values 14/14, same name"
+ },
+ "UF_CRM_1684380201": {
+  "deal": "UF_CRM_1684379232",
+  "label": "Payment Installment 3",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684380220": {
+  "deal": "UF_CRM_1684376820955",
+  "label": "Payment Installment 4",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1684387683061": {
+  "deal": "UF_CRM_6465C2AAE9D02",
+  "label": "Probability to Close %",
+  "type": "string",
+  "why": "values 3/4, same name"
+ },
+ "UF_CRM_1684388099787": {
+  "deal": "UF_CRM_6465C2AB0E1CC",
+  "label": "Company Website URL",
+  "type": "string",
+  "why": "values 141/143, same name"
+ },
+ "UF_CRM_1684496869504": {
+  "deal": "UF_CRM_64678354386A5",
+  "label": "Remarks",
+  "type": "string",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1695108791119": {
+  "deal": "UF_CRM_650968C7C77BD",
+  "label": "Country_Code",
+  "type": "enumeration",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1695804154184": {
+  "deal": "UF_CRM_651C039B82627",
+  "label": "utm_source",
+  "type": "string",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1695804234321": {
+  "deal": "UF_CRM_651C039BAAF3B",
+  "label": "utm_campaign",
+  "type": "string",
+  "why": "values 18/18, same name"
+ },
+ "UF_CRM_1695804262987": {
+  "deal": "UF_CRM_651C039BBA0D5",
+  "label": "utm_medium",
+  "type": "string",
+  "why": "values 18/18, same name"
+ },
+ "UF_CRM_1695804290715": {
+  "deal": "UF_CRM_651C039BCC169",
+  "label": "utm_term",
+  "type": "string",
+  "why": "values 17/17, same name"
+ },
+ "UF_CRM_1695804853691": {
+  "deal": "UF_CRM_651C039BDD4A7",
+  "label": "utm source",
+  "type": "string",
+  "why": "values 20/20, same name"
+ },
+ "UF_CRM_1696415558302": {
+  "deal": "UF_CRM_6523C04DACE6A",
+  "label": "do not auto assign",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1696416446333": {
+  "deal": "UF_CRM_6523C5F40676A",
+  "label": "Do not auto assign",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1697874642": {
+  "deal": "UF_CRM_653390FCB68EC",
+  "label": "When are you planning to enrol for the course?",
+  "type": "string",
+  "why": "values 7/7, same name"
+ },
+ "UF_CRM_1698403854776": {
+  "deal": "UF_CRM_657C41E4380DA",
+  "label": "Country Name",
+  "type": "string",
+  "why": "values 4/5, same name"
+ },
+ "UF_CRM_1702639136": {
+  "deal": "UF_CRM_657C41E48BF06",
+  "label": "Temp manager",
+  "type": "employee",
+  "why": "same name and type"
+ },
+ "UF_CRM_1702639208": {
+  "deal": "UF_CRM_657C41E49D65C",
+  "label": "Call manager",
+  "type": "employee",
+  "why": "same name and type"
+ },
+ "UF_CRM_1702639340": {
+  "deal": "UF_CRM_657C41E4B0E97",
+  "label": "Call before",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_1702639454": {
+  "deal": "UF_CRM_657C41E4C4369",
+  "label": "Call Sticking",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1702639484": {
+  "deal": "UF_CRM_657C41E4D9E07",
+  "label": "STICK_TIME",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_1702639504": {
+  "deal": "UF_CRM_657C41E4EF476",
+  "label": "STICK_MANAGER_ID",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1703171274": {
+  "deal": "UF_CRM_65859BE00FBD8",
+  "label": "SPOC Name",
+  "type": "address",
+  "why": "same name and type"
+ },
+ "UF_CRM_1716456647458": {
+  "deal": "UF_CRM_68A7FCED47E28",
+  "label": "Company Website",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1716456659309": {
+  "deal": "UF_CRM_664F1583D7579",
+  "label": "Designation",
+  "type": "string",
+  "why": "values 149/149, same name"
+ },
+ "UF_CRM_1716456672309": {
+  "deal": "UF_CRM_6465989E08EE8",
+  "label": "Number of Participants",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1716456742640": {
+  "deal": "UF_CRM_6ABCCF7BA25DE",
+  "label": "Training Mode",
+  "type": "enumeration",
+  "why": "values 8/9, same name"
+ },
+ "UF_CRM_1728453969838": {
+  "deal": "UF_CRM_67062D0E375E3",
+  "label": "Client's type",
+  "type": "enumeration",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1732264712175": {
+  "deal": "UF_CRM_67448B475C529",
+  "label": "Chat Transcript",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1734090978": {
+  "deal": "UF_CRM_67617F8539CF4",
+  "label": "PD For Now",
+  "type": "iblock_element",
+  "why": "same name and type"
+ },
+ "UF_CRM_1736861759": {
+  "deal": "UF_CRM_6789ED0C7D49A",
+  "label": "deprecated",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1737057002960": {
+  "deal": "UF_CRM_6789ED0C98443",
+  "label": "History of Responsible Users",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1737057270066": {
+  "deal": "UF_CRM_6789ED0E65789",
+  "label": "Last responsible",
+  "type": "string",
+  "why": "values 31/49, same name"
+ },
+ "UF_CRM_1739353324596": {
+  "deal": "UF_CRM_67AC79BD5A72D",
+  "label": "Facebook advertising source",
+  "type": "string",
+  "why": "values 4/5, same name"
+ },
+ "UF_CRM_1739801094": {
+  "deal": "UF_CRM_67B437E343052",
+  "label": "Completed automation date",
+  "type": "string",
+  "why": "values 39/40, same name"
+ },
+ "UF_CRM_1739801797": {
+  "deal": "UF_CRM_67B437E35B461",
+  "label": "Completed automation status",
+  "type": "string",
+  "why": "values 39/40, same name"
+ },
+ "UF_CRM_1739895606010": {
+  "deal": "UF_CRM_67B566206F953",
+  "label": "Responsible Person Changed",
+  "type": "date",
+  "why": "values 11/11, same name"
+ },
+ "UF_CRM_1740610735352": {
+  "deal": "UF_CRM_67BFFDAF878BF",
+  "label": "Email domains",
+  "type": "string",
+  "why": "values 39/41, same name"
+ },
+ "UF_CRM_1742388355156": {
+  "deal": "UF_CRM_67DABF0BC6309",
+  "label": "Tonight Completed",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1743953972": {
+  "deal": "UF_CRM_67F2A5714C85E",
+  "label": "Responsible Change Time",
+  "type": "datetime",
+  "why": "values 32/33, same name"
+ },
+ "UF_CRM_1744191049655": {
+  "deal": "UF_CRM_67F658CF996A2",
+  "label": "Client Linked-In",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1744202344783": {
+  "deal": "UF_CRM_67F66B04E958C",
+  "label": "SPOC Linked-in Profile",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1744368694313": {
+  "deal": "UF_CRM_67F905D55A793",
+  "label": "Deal Won Date",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1744368766378": {
+  "deal": "UF_CRM_5E8C4A4068280",
+  "label": "Deal Won Date and Time",
+  "type": "datetime",
+  "why": "values 150/150"
+ },
+ "UF_CRM_1744613784579": {
+  "deal": "UF_CRM_67FCB770D8403",
+  "label": "Tentative Start Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1744613826052": {
+  "deal": "UF_CRM_67FCB770EE746",
+  "label": "Preferred time for callback",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1745424686165": {
+  "deal": "UF_CRM_6809D9935F8F6",
+  "label": "Previous Responsible Person",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746029058623": {
+  "deal": "UF_CRM_6812510FBD673",
+  "label": "Referee",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746029072808": {
+  "deal": "UF_CRM_6812510FD9CB1",
+  "label": "Referred by",
+  "type": "string",
+  "why": "values 7/7, same name"
+ },
+ "UF_CRM_1746029102833": {
+  "deal": "UF_CRM_6812510FEF967",
+  "label": "Referral follow 1 Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746029122483": {
+  "deal": "UF_CRM_681251101660A",
+  "label": "Referral follow 2 Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746029138721": {
+  "deal": "UF_CRM_681251102EB17",
+  "label": "Referral follow 3 Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746029153835": {
+  "deal": "UF_CRM_681251104930C",
+  "label": "Referral follow 4 Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746604348494": {
+  "deal": "UF_CRM_681B15F42A12C",
+  "label": "surveyId",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746604367466": {
+  "deal": "UF_CRM_681B15F43E967",
+  "label": "title",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1746616450267": {
+  "deal": "UF_CRM_681B5941C73CC",
+  "label": "queryText",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749036922": {
+  "deal": "UF_CRM_6840335270B34",
+  "label": "Server Date/Time",
+  "type": "datetime",
+  "why": "values 135/136, same name"
+ },
+ "UF_CRM_1749464191587": {
+  "deal": "UF_CRM_6846B9D4B8F68",
+  "label": "Designation - Role",
+  "type": "string",
+  "why": "values 10/11, same name"
+ },
+ "UF_CRM_1749464340590": {
+  "deal": "UF_CRM_6846B9D4CDA5C",
+  "label": "Company Name (B2C)",
+  "type": "string",
+  "why": "values 8/9, same name"
+ },
+ "UF_CRM_1749464475095": {
+  "deal": "UF_CRM_6846B9D4E1528",
+  "label": "Industry Domain",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1749464873149": {
+  "deal": "UF_CRM_6846B9D5047AA",
+  "label": "Department (Training requirement )",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1749465522901": {
+  "deal": "UF_CRM_6846B9D51A30C",
+  "label": "Referral follow 1 Comment",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749465619909": {
+  "deal": "UF_CRM_6846BA878737C",
+  "label": "Referral follow 2 Comment",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749465694613": {
+  "deal": "UF_CRM_6846BA879D0E5",
+  "label": "Referral follow 3 Comment",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749465787369": {
+  "deal": "UF_CRM_6846C0E2147C0",
+  "label": "Referral follow 4 Comment",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749465863510": {
+  "deal": "UF_CRM_6846C0E22A755",
+  "label": "Additional Comments",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1749465941027": {
+  "deal": "UF_CRM_6846C0E23F402",
+  "label": "Years of Experience",
+  "type": "enumeration",
+  "why": "values 8/9, same name"
+ },
+ "UF_CRM_1750420611560": {
+  "deal": "UF_CRM_68554E33F2762",
+  "label": "Product Name",
+  "type": "string",
+  "why": "values 104/144, same name"
+ },
+ "UF_CRM_1750686057670": {
+  "deal": "UF_CRM_685959BB942C3",
+  "label": "Region",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1750750652358": {
+  "deal": "UF_CRM_685A5CAE6C02A",
+  "label": "Job Applied",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1750750673528": {
+  "deal": "UF_CRM_685A5CAE80443",
+  "label": "Existing Domain",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1750750729274": {
+  "deal": "UF_CRM_685A5CAE96226",
+  "label": "New Domain",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1750835601380": {
+  "deal": "UF_CRM_685BAF077B616",
+  "label": "prev client type",
+  "type": "string",
+  "why": "values 49/51, same name"
+ },
+ "UF_CRM_1750874193716": {
+  "deal": "UF_CRM_685C3D56AAFFB",
+  "label": "product names",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1751961702815": {
+  "deal": "UF_CRM_686CE04C5BA31",
+  "label": "Upsell Closing Date",
+  "type": "date",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_1755770599316": {
+  "deal": "UF_CRM_68A6F93D86F70",
+  "label": "SQL (Sales Qualified Lead)",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1755771901543": {
+  "deal": "UF_CRM_68A6F9FF21E80",
+  "label": "Need of the training",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1755839471966": {
+  "deal": "UF_CRM_68A7FCF403EED",
+  "label": "Organization Size",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1755839771940": {
+  "deal": "UF_CRM_68A8192EEBAB3",
+  "label": "Ex - Client",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1755839805780": {
+  "deal": "UF_CRM_68A819357F1A8",
+  "label": "Key Decision Maker Designation",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756095458244": {
+  "deal": "UF_CRM_68ABFC7A45F6F",
+  "label": "Goal of the training",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756095519147": {
+  "deal": "UF_CRM_68ABFC808BB8F",
+  "label": "Pain Point",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756095550262": {
+  "deal": "UF_CRM_68ABFC86C3918",
+  "label": "Number of Quotations taken from the market for this course",
+  "type": "double",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756095812071": {
+  "deal": "UF_CRM_68ABFC8CF16D5",
+  "label": "Key Decision Maker's Phone Number",
+  "type": "double",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756297871465": {
+  "deal": "UF_CRM_68AEFAFBF34DE",
+  "label": "Responsible SDR",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1756705712453": {
+  "deal": "UF_CRM_68B53F0981451",
+  "label": "Prospect Value in AED",
+  "type": "string",
+  "why": "values 117/119, same name"
+ },
+ "UF_CRM_1756705823771": {
+  "deal": "UF_CRM_68B53F1013767",
+  "label": "Prospect Created Date",
+  "type": "date",
+  "why": "values 118/118, same name"
+ },
+ "UF_CRM_1757678297270": {
+  "deal": "UF_CRM_68C4102BC49F5",
+  "label": "Demo Scheduled Status",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1757678332064": {
+  "deal": "UF_CRM_685A5CAE16B98",
+  "label": "Demo Scheduled Date",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1757678349811": {
+  "deal": "UF_CRM_68C4103387A59",
+  "label": "Demo Attendance",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1757938693349": {
+  "deal": "UF_CRM_68C8047E66633",
+  "label": "Proposal Sent Date",
+  "type": "date",
+  "why": "values 3/3, same name"
+ },
+ "UF_CRM_1757957785953": {
+  "deal": "UF_CRM_68C8C2A0B7049",
+  "label": "Sponsorship Type",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1759393374784": {
+  "deal": "UF_CRM_68DF5FD650925",
+  "label": "DNCR Registered ?",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1763373799": {
+  "deal": "UF_CRM_691AFC67F3704",
+  "label": "Bind to employee",
+  "type": "employee",
+  "why": "values 29/30, same name"
+ },
+ "UF_CRM_1764237225": {
+  "deal": "UF_CRM_6927DFD0E31CD",
+  "label": "Changed By",
+  "type": "employee",
+  "why": "values 17/18, same name"
+ },
+ "UF_CRM_1764317660252": {
+  "deal": "UF_CRM_6929670B2BCCE",
+  "label": "Changed from",
+  "type": "string",
+  "why": "values 30/31, same name"
+ },
+ "UF_CRM_1769082328361": {
+  "deal": "UF_CRM_6991BB4E76AA2",
+  "label": "Moved to Zoho ?",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1771238121567": {
+  "deal": "UF_CRM_6992F59C21152",
+  "label": "Date of Enrollement#",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1771238558828": {
+  "deal": "UF_CRM_6992F5AE7DBBD",
+  "label": "Course Duration",
+  "type": "string",
+  "why": "values 147/149, same name"
+ },
+ "UF_CRM_1771238612202": {
+  "deal": "UF_CRM_1725539637491",
+  "label": "Training Start Date_",
+  "type": "date",
+  "why": "same name and type"
+ },
+ "UF_CRM_1771238691110": {
+  "deal": "UF_CRM_6992F5B7D10ED",
+  "label": "Class Timing",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771238852799": {
+  "deal": "UF_CRM_6992F7E40CF1A",
+  "label": "Is Schedule Finalized?(old)",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1771240157159": {
+  "deal": "UF_CRM_699304CBA481B",
+  "label": "What is discussed upon study materials?",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771240323579": {
+  "deal": "UF_CRM_699304D4C53F6",
+  "label": "What are the certificates promised?",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771401869239": {
+  "deal": "UF_CRM_1724931489",
+  "label": "TRAINING START DATE",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771499914629": {
+  "deal": "UF_CRM_6996F9CA2369A",
+  "label": "Mode of Training",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771500303340": {
+  "deal": "UF_CRM_1724931508",
+  "label": "Class Timings_",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1771500430277": {
+  "deal": "UF_CRM_6996F9D3B4024",
+  "label": "Is Schedule Finalized?",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771500781458": {
+  "deal": "UF_CRM_1724931581",
+  "label": "Paid Amount",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771501047627": {
+  "deal": "UF_CRM_6996F9DD75A95",
+  "label": "Is a trainer profile shared?",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771501226065": {
+  "deal": "UF_CRM_6996F9E7155EE",
+  "label": "Any Other Important Notes for Ops Team?",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771503330575": {
+  "deal": "UF_CRM_6997027A88DD2",
+  "label": "Student Full Name",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771503410009": {
+  "deal": "UF_CRM_699706DDD23F9",
+  "label": "Date of Enrollment",
+  "type": "date",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1771848864508": {
+  "deal": "UF_CRM_699C4DA5BFBE5",
+  "label": "Payment to be converted to Installments? (Applicable for Emirates Islamic Credit Cards only)",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1772016277089": {
+  "deal": "UF_CRM_699ED3B92196D",
+  "label": "Credit Card No. (applicable for 0% installment conversion)_",
+  "type": "string",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1772019664771": {
+  "deal": "UF_CRM_699EDFF96DF76",
+  "label": "Tenure Period they want to convert to installments: 3/6/9/12 months",
+  "type": "string",
+  "why": "values 147/149, same name"
+ },
+ "UF_CRM_1772454738552": {
+  "deal": "UF_CRM_69A587F843B6B",
+  "label": "Student Type:",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1772455024093": {
+  "deal": "UF_CRM_69A5880225A00",
+  "label": "Batch Type:",
+  "type": "enumeration",
+  "why": "values 148/150, same name"
+ },
+ "UF_CRM_1773306874045": {
+  "deal": "UF_CRM_69B28F922D3F4",
+  "label": "Reactivated?",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1775226735533": {
+  "deal": "UF_CRM_69D3638BD513D",
+  "label": "Tag",
+  "type": "string",
+  "why": "values 13/13, same name"
+ },
+ "UF_CRM_1775825205171": {
+  "deal": "UF_CRM_69F87024417EE",
+  "label": "Blog Page Name/URL",
+  "type": "string",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1778234665340": {
+  "deal": "UF_CRM_6A06C90DD1D93",
+  "label": "Reason of Disput",
+  "type": "rest_146_dependentfieldsv2",
+  "why": "same name and type"
+ },
+ "UF_CRM_1778234756548": {
+  "deal": "UF_CRM_6A06C919E32D6",
+  "label": "Accept/Dispute",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1778236329449": {
+  "deal": "UF_CRM_6A06C92633F3C",
+  "label": "Feedback Status",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1778753759582": {
+  "deal": "UF_CRM_6A06CB666638D",
+  "label": "Marketing Lead Type",
+  "type": "string",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_1781023450021": {
+  "deal": "UF_CRM_6A2A93488176C",
+  "label": "utm_ads level",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1781023469859": {
+  "deal": "UF_CRM_6A2A9354246D2",
+  "label": "utm_ad group",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1782118426587": {
+  "deal": "UF_CRM_6A705205DE4F6",
+  "label": "Number of retries by Revio",
+  "type": "double",
+  "why": "same name and type"
+ },
+ "UF_CRM_1782118507915": {
+  "deal": "UF_CRM_6A705212E2D76",
+  "label": "Last call by Revio",
+  "type": "date",
+  "why": "values 9/11, same name"
+ },
+ "UF_CRM_1782393178351": {
+  "deal": "UF_CRM_LEAD_CLASS",
+  "label": "Classification",
+  "type": "enumeration",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_1782473138287": {
+  "deal": "UF_CRM_6A70521FD650F",
+  "label": "Comment from Revio",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1782473177120": {
+  "deal": "UF_CRM_6A70522CB9E62",
+  "label": "Rejection Reason by Revio",
+  "type": "enumeration",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1784723971803": {
+  "deal": "UF_CRM_6A705239D2A81",
+  "label": "Revived by ( old - use new)",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1785838050151": {
+  "deal": "UF_CRM_6A9AC5D694DDE",
+  "label": "utm_ad_id",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1785838080420": {
+  "deal": "UF_CRM_6A9AC5E684C1B",
+  "label": "utm_matchtype",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1785838108245": {
+  "deal": "UF_CRM_6A9AC5F65023C",
+  "label": "utm_device",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1785838124651": {
+  "deal": "UF_CRM_6A9AC60606F9F",
+  "label": "utm_network",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1785913756255": {
+  "deal": "UF_CRM_6A9AC61518650",
+  "label": "utm_campaign_id",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1787549998707": {
+  "deal": "UF_CRM_6A9AC623ACBF6",
+  "label": "Junk",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1789202533": {
+  "deal": "UF_CRM_6AA53B070C1BC",
+  "label": "UF_CRM_LP_VID",
+  "type": "string",
+  "why": "values 33/33, same name"
+ },
+ "UF_CRM_1789557091401": {
+  "deal": "UF_CRM_1789629158792",
+  "label": "paid status",
+  "type": "enumeration",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1789714405705": {
+  "deal": "UF_CRM_6AAD1A163697E",
+  "label": "Student Mail ID",
+  "type": "string",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1789714441645": {
+  "deal": "UF_CRM_6AAD1A168101E",
+  "label": "Student Contact No",
+  "type": "string",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_1789726356058": {
+  "deal": "UF_CRM_6AAD1A16B0941",
+  "label": "Primary Responsible Person",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1789736997226": {
+  "deal": "UF_CRM_6AB0FB21B3A9A",
+  "label": "Enrollment Type",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1789824755591": {
+  "deal": "UF_CRM_6AB0FB2216D01",
+  "label": "CONNECTED ?",
+  "type": "string",
+  "why": "values 39/39, same name"
+ },
+ "UF_CRM_1789824766027": {
+  "deal": "UF_CRM_6AB0FB2216D01",
+  "label": "RETRY ?",
+  "type": "string",
+  "why": "values 12/12"
+ },
+ "UF_CRM_1789824815177": {
+  "deal": "UF_CRM_6AB0FB2293B75",
+  "label": "ELIGIBLE FOR LEADX",
+  "type": "string",
+  "why": "values 89/89, same name"
+ },
+ "UF_CRM_1790260012961": {
+  "deal": "UF_CRM_6AB53CDAAE569",
+  "label": "DIAL THE LEAD",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_1790260066724": {
+  "deal": "UF_CRM_6AB53CDB08F43",
+  "label": "Force Include",
+  "type": "enumeration",
+  "why": "same name and type"
+ },
+ "UF_CRM_1790840523": {
+  "deal": "UF_CRM_6AC384F1A7493",
+  "label": "Primary responsible person",
+  "type": "employee",
+  "why": "same name and type"
+ },
+ "UF_CRM_1791898953117": {
+  "deal": "UF_CRM_6B056E26A43A5",
+  "label": "READY FOR LEADX ?",
+  "type": "string",
+  "why": "values 8/12, same name"
+ },
+ "UF_CRM_1792049232313": {
+  "deal": "UF_CRM_6B056E26D3CD2",
+  "label": "DEPT FROM NOOR",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1792064400103": {
+  "deal": "UF_CRM_6B056E2D7759B",
+  "label": "Produt from Noor",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426033300": {
+  "deal": "UF_CRM_6B056E34544CA",
+  "label": "Training Cost",
+  "type": "money",
+  "why": "values 64/91, same name"
+ },
+ "UF_CRM_1793426068518": {
+  "deal": "UF_CRM_6B056E3A92DC1",
+  "label": "Exam Voucher Cost",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426100491": {
+  "deal": "UF_CRM_6B056E4149829",
+  "label": "Membership Cost",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426120719": {
+  "deal": "UF_CRM_6B056E47C33DE",
+  "label": "Lab Cost",
+  "type": "money",
+  "why": "values 6/9, same name"
+ },
+ "UF_CRM_1793426151816": {
+  "deal": "UF_CRM_6B056E4E8844E",
+  "label": "Exam Kit / Study Material Cost",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426191950": {
+  "deal": "UF_CRM_6B056E54E9AE2",
+  "label": "Partnership / Provider Cost",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426260471": {
+  "deal": "UF_CRM_6B056E54E9AE2",
+  "label": "Partnership / Provider Cost",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_1793426727393": {
+  "deal": "UF_CRM_6B056E5D93CBC",
+  "label": "Logistics Cost ( 1-1 )",
+  "type": "money",
+  "why": "same name and type"
+ },
+ "UF_CRM_67188019BB09B": {
+  "deal": "UF_CRM_1724931442",
+  "label": "Mode Of Training (old)",
+  "type": "string",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_CIANPROFILEID_WZ": {
+  "deal": "UF_CRM_6A06C901CDE72",
+  "label": "CianProfileId_WZ",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_CONTACT_CLASS": {
+  "deal": "UF_CRM_CONTACT_CLASS",
+  "label": "Contact Classification",
+  "type": "string",
+  "why": "values 150/150, same name"
+ },
+ "UF_CRM_DNCR_CHECKED": {
+  "deal": "UF_CRM_6ABCCF7CF2C2C",
+  "label": "DNCR Checked At",
+  "type": "datetime",
+  "why": "values 118/150, same name"
+ },
+ "UF_CRM_DNCR_NUMBER": {
+  "deal": "UF_CRM_6ABCCF7D315D1",
+  "label": "DNCR Checked Number",
+  "type": "string",
+  "why": "values 109/140, same name"
+ },
+ "UF_CRM_DNCR_STATUS": {
+  "deal": "UF_CRM_6ABCCF7CCAC5B",
+  "label": "DNCR Status",
+  "type": "enumeration",
+  "why": "values 118/150, same name"
+ },
+ "UF_CRM_EMAIL_INVALID": {
+  "deal": "UF_CRM_EMAIL_INVALID",
+  "label": "Email invalid",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_INVALID_AT": {
+  "deal": "UF_CRM_EMAIL_INVALID_AT",
+  "label": "Email invalid at",
+  "type": "datetime",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_EMAIL_OFFER_AT": {
+  "deal": "UF_CRM_EMAIL_OFFER_AT",
+  "label": "Email: offer clicked at",
+  "type": "datetime",
+  "why": "values 7/7, same name"
+ },
+ "UF_CRM_EMAIL_OFFER_SRC": {
+  "deal": "UF_CRM_EMAIL_OFFER_SRC",
+  "label": "Email: offer click campaign",
+  "type": "string",
+  "why": "values 7/7, same name"
+ },
+ "UF_CRM_EMAIL_UNSUB": {
+  "deal": "UF_CRM_EMAIL_UNSUB",
+  "label": "Email unsubscribed",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_UNSUB_AT": {
+  "deal": "UF_CRM_EMAIL_UNSUB_AT",
+  "label": "Email unsubscribed at",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_UNSUB_SRC": {
+  "deal": "UF_CRM_EMAIL_UNSUB_SRC",
+  "label": "Unsubscribe source",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_YES": {
+  "deal": "UF_CRM_EMAIL_YES",
+  "label": "Email campaign: said YES",
+  "type": "boolean",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_YES_AT": {
+  "deal": "UF_CRM_EMAIL_YES_AT",
+  "label": "Email campaign: YES clicked at",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_EMAIL_YES_SRC": {
+  "deal": "UF_CRM_EMAIL_YES_SRC",
+  "label": "Email campaign: YES campaign",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_HAWKEYE": {
+  "deal": "UF_CRM_6B056E264668C",
+  "label": "Hawkeye",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_KNOWLEDGE_AREA": {
+  "deal": "UF_CRM_6B056E2675A30",
+  "label": "Knowledge Area",
+  "type": "string",
+  "why": "values 59/96, same name"
+ },
+ "UF_CRM_LEAD_1690984630781": {
+  "deal": "UF_CRM_64CA60F2BC396",
+  "label": "Course",
+  "type": "string",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_LEAD_1702897355008": {
+  "deal": "UF_CRM_658167C595C9A",
+  "label": "How many years of experience do you have in the Finance & Accounts fields?",
+  "type": "string",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_LEAD_1715239062643": {
+  "deal": "UF_CRM_663C80017BF7D",
+  "label": "Highest Education Qulification",
+  "type": "string",
+  "why": "values 3/4, same name"
+ },
+ "UF_CRM_LEAD_1741345212561": {
+  "deal": "UF_CRM_67CAE188CB61A",
+  "label": "Work-Email",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_LMS_OFFER_AT": {
+  "deal": "UF_CRM_LMS_OFFER_AT",
+  "label": "LMS: offer clicked at",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_LMS_OFFER_SRC": {
+  "deal": "UF_CRM_LMS_OFFER_SRC",
+  "label": "LMS: offer campaign",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_MAXID_WZ": {
+  "deal": "UF_CRM_68B984E127FD4",
+  "label": "MaxId_WZ",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_MAXUSERNAME_WZ": {
+  "deal": "UF_CRM_68B984D998231",
+  "label": "MaxUsername_WZ",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_PATHFINDER_AT": {
+  "deal": "UF_CRM_PATHFINDER_AT",
+  "label": "Pathfinder: last roadmap at",
+  "type": "datetime",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_PATHFINDER_CALL_AT": {
+  "deal": "UF_CRM_PATHFINDER_CALL_AT",
+  "label": "Pathfinder: counselling requested at",
+  "type": "datetime",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_PATHFINDER_ROLE": {
+  "deal": "UF_CRM_PATHFINDER_ROLE",
+  "label": "Pathfinder: target role",
+  "type": "string",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_PATHFINDER_URL": {
+  "deal": "UF_CRM_PATHFINDER_URL",
+  "label": "Pathfinder: roadmap link",
+  "type": "url",
+  "why": "values 2/2, same name"
+ },
+ "UF_CRM_PRIMARY_LEAD_OWNER": {
+  "deal": "UF_CRM_6AC384F861768",
+  "label": "Primary Lead Owner",
+  "type": "employee",
+  "why": "values 144/144, same name"
+ },
+ "UF_CRM_PRODUCT_CATEGORY": {
+  "deal": "UF_CRM_6B056E25F1B6D",
+  "label": "Product Category",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_REVIVED_BY_U": {
+  "deal": "UF_CRM_6A9AC63279A6A",
+  "label": "Revived By",
+  "type": "employee",
+  "why": "same name and type"
+ },
+ "UF_CRM_UAE_STORY": {
+  "deal": "UF_CRM_UAE_STORY",
+  "label": "UAE story (email answer)",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_UAE_STORY_AT": {
+  "deal": "UF_CRM_UAE_STORY_AT",
+  "label": "UAE story answered at",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_UAE_STORY_SRC": {
+  "deal": "UF_CRM_UAE_STORY_SRC",
+  "label": "UAE story campaign",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_WA_REPLY_AT": {
+  "deal": "UF_CRM_WA_REPLY_AT",
+  "label": "WhatsApp reply at",
+  "type": "datetime",
+  "why": "values 36/37, same name"
+ },
+ "UF_CRM_WA_REPLY_SRC": {
+  "deal": "UF_CRM_WA_REPLY_SRC",
+  "label": "WhatsApp campaign",
+  "type": "string",
+  "why": "values 37/38, same name"
+ },
+ "UF_CRM_WA_REPLY_TEXT": {
+  "deal": "UF_CRM_WA_REPLY_TEXT",
+  "label": "WhatsApp reply text",
+  "type": "string",
+  "why": "values 37/38, same name"
+ },
+ "UF_CRM_WA_REPLY_TYPE": {
+  "deal": "UF_CRM_WA_REPLY_TYPE",
+  "label": "WhatsApp reply type",
+  "type": "string",
+  "why": "values 37/38, same name"
+ },
+ "UF_CRM_WA_STOP_AT": {
+  "deal": "UF_CRM_WA_STOP_AT",
+  "label": "WhatsApp STOP at",
+  "type": "datetime",
+  "why": "values 1/1, same name"
+ },
+ "UF_CRM_WC55_PLAN": {
+  "deal": "UF_CRM_WC55_PLAN",
+  "label": "WC55: next chapter (email answer)",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_WC55_PLAN_AT": {
+  "deal": "UF_CRM_WC55_PLAN_AT",
+  "label": "WC55: answered at",
+  "type": "datetime",
+  "why": "same name and type"
+ },
+ "UF_CRM_WC55_PLAN_SRC": {
+  "deal": "UF_CRM_WC55_PLAN_SRC",
+  "label": "WC55: answer campaign",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_WEB_COURSES_VIEWED": {
+  "deal": "UF_CRM_6ABA09F335122",
+  "label": "Website: courses viewed",
+  "type": "string",
+  "why": "values 34/36, same name"
+ },
+ "UF_CRM_WEB_LAST_COURSE": {
+  "deal": "UF_CRM_6ABA09F2C53BB",
+  "label": "Website: last course viewed",
+  "type": "string",
+  "why": "values 35/36, same name"
+ },
+ "UF_CRM_WHATSAPPLID_WZ": {
+  "deal": "UF_CRM_69C0EBBB5231E",
+  "label": "WhatsappLid_WZ",
+  "type": "string",
+  "why": "same name and type"
+ },
+ "UF_CRM_WHATSAPPUSERNAME_WZ": {
+  "deal": "UF_CRM_69C0EBB007458",
+  "label": "WhatsappUsername_WZ",
+  "type": "string",
+  "why": "same name and type"
+ }
+}

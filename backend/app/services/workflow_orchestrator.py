@@ -2468,7 +2468,17 @@ class WorkflowOrchestrator:
                     "Complete-lead autofill after invoice failed for lead %s",
                     workflow.bitrix_lead_id,
                 )
-            if self.settings.bitrix_backend_convert_lead_to_sales:
+            cards = await self._course_cards_step(workflow)
+            if cards == "failed":
+                # Some cards may be missing: stop before Deal Won; the follow-up is
+                # retried and the builder carries on without making any card twice.
+                return
+            if cards == "built":
+                logger.info(
+                    "Cards made by the app for each course; lead moved to Deal Won | lead=%s",
+                    workflow.bitrix_lead_id,
+                )
+            elif self.settings.bitrix_backend_convert_lead_to_sales:
                 try:
                     await self._convert_lead_to_sales_after_first_payment(workflow)
                 except Exception:
@@ -2555,6 +2565,42 @@ class WorkflowOrchestrator:
                     "Failed to trigger Bitrix invoice-sent automation | lead=%s",
                     workflow.bitrix_lead_id,
                 )
+
+    async def _course_cards_step(self, workflow: CustomerWorkflow) -> str:
+        """With the Settings option on and 2+ courses on the lead: make one Sales and one
+        Ops card per course plus the money cards, then move the lead to Deal Won.
+
+        Returns "built", "failed", or anything else to leave the lead to the robots.
+        """
+        from app.services.course_cards import CourseCardBuilder
+
+        builder = CourseCardBuilder(self.db, self.settings, self.bitrix)
+        if not builder.active():
+            return "off"
+        try:
+            result = await builder.build(
+                workflow, context=self._student_context_from_workflow(workflow)
+            )
+        except Exception:
+            self._problem("The Bitrix cards for each course were not all made")
+            logger.exception("Course cards failed | lead=%s", workflow.bitrix_lead_id)
+            return "failed"
+        if result.get("status") != "built":
+            logger.info(
+                "Course cards not used (%s) | lead=%s", result.get("status"), workflow.bitrix_lead_id
+            )
+            return str(result.get("status"))
+        try:
+            converted = await self.bitrix.ensure_lead_converted(
+                workflow.bitrix_lead_id, self._student_context_from_workflow(workflow)
+            )
+        except Exception:
+            converted = False
+            logger.exception("Lead not moved to Deal Won | lead=%s", workflow.bitrix_lead_id)
+        if not converted:
+            self._problem("The lead was not moved to Deal Won after its cards were made")
+            return "failed"
+        return "built"
 
     async def release_admission_hold(self, lead_id: int) -> list[str]:
         """Every course now has its details: finish the Deal Won steps a payment left waiting."""

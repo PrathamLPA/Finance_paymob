@@ -177,6 +177,8 @@ function SettingsPage() {
 
       <AdmissionsCard />
 
+      <CourseCardsCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Clear {live ? "production" : "test"} payment data</CardTitle>
@@ -352,6 +354,142 @@ function AdmissionsCard() {
           <p className="text-sm text-stone-600">
             Waiting leads: {info.waiting.map((w) => w.lead_id).join(", ")}
           </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+type CourseCards = {
+  enabled: boolean;
+  missing_setup: string[];
+  leads_with_cards: number;
+  cards_made: number;
+  portal: string;
+  recent: {
+    lead_id: number;
+    cards: { kind: string; course: string | null; deal_id: number | null; amount: string | null }[];
+  }[];
+};
+
+const CARD_LABELS: Record<string, string> = {
+  sales: "Sales",
+  ops: "B2C Ops",
+  finance: "Finance",
+  balance_due: "Balance Due",
+  current_revenue: "Current Revenue",
+  general: "General",
+};
+
+function CourseCardsCard() {
+  const [info, setInfo] = useState<CourseCards | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setInfo(await api<CourseCards>("/api/staff/admin/course-cards"));
+  }, []);
+
+  useEffect(() => {
+    load().catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, [load]);
+
+  async function toggle(next: boolean) {
+    const message = next
+      ? "Turn ON one card per course? From the next paid lead with 2 or more courses, the app makes the Sales, Ops, Finance, Balance Due, Current Revenue and General cards itself. The Bitrix robots must have the 'skip when marked' condition first."
+      : "Turn OFF one card per course? Leads go back to the Bitrix robots. Cards already made stay as they are.";
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<CourseCards>("/api/staff/admin/course-cards", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: next }),
+      });
+      setInfo((d) => (d ? { ...d, ...res } : d));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const on = Boolean(info?.enabled);
+  const blocked = Boolean(info && info.missing_setup.length && !on);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>One card per course (leads with 2+ courses)</CardTitle>
+        <CardDescription>
+          When a paid lead has several courses, the app makes one Sales card and one B2C Ops card per
+          course, plus one Finance, Balance Due, Current Revenue and General card for the whole order.
+          Every card gets all the lead&apos;s details and sits on the same contact. The AM card stays
+          with bitrix-cleanup (one per student). Leads with one course are not affected.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        {blocked ? (
+          <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <p className="font-medium">Set up before turning on:</p>
+            <ul className="mt-1 list-disc pl-5">
+              {info?.missing_setup.map((m) => <li key={m}>{m}</li>)}
+            </ul>
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-stone-900">{info ? (on ? "On" : "Off") : "Loading..."}</p>
+            <p className="text-sm text-stone-600">
+              {info
+                ? `${info.cards_made} card${info.cards_made === 1 ? "" : "s"} made for ${info.leads_with_cards} lead${info.leads_with_cards === 1 ? "" : "s"}`
+                : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label="One card per course"
+            disabled={busy || !info || blocked}
+            onClick={() => toggle(!on)}
+            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+              on ? "bg-teal-800" : "bg-stone-300"
+            }`}
+          >
+            <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
+          </button>
+        </div>
+        {info && info.recent.length ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-stone-900">Recent leads</p>
+            {info.recent.map((lead) => (
+              <div key={lead.lead_id} className="rounded-md border border-stone-200 px-3 py-2 text-sm">
+                <p className="font-medium text-stone-900">Lead {lead.lead_id}</p>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {lead.cards.map((c, i) =>
+                    c.deal_id && info.portal ? (
+                      <a
+                        key={i}
+                        href={`https://${info.portal}/crm/deal/details/${c.deal_id}/`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded bg-stone-100 px-2 py-0.5 text-xs text-teal-900 hover:bg-stone-200"
+                      >
+                        {CARD_LABELS[c.kind] ?? c.kind}
+                        {c.course ? ` · ${c.course}` : ""}
+                      </a>
+                    ) : (
+                      <span key={i} className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-900">
+                        {CARD_LABELS[c.kind] ?? c.kind} (not made yet)
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : null}
       </CardContent>
     </Card>

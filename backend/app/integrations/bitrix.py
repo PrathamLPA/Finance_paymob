@@ -2242,6 +2242,29 @@ class MockBitrixClient:
         logger.info("[MockBitrix] Mail '%s' to %s from %s", subject, to_email, sender)
         return True
 
+    # ── cards made by the app (one per course) ───────────────────────────────
+    async def add_deal(self, fields: dict[str, Any]) -> int:
+        self._next_card_id = getattr(self, "_next_card_id", 700000) + 1
+        deal_id = self._next_card_id
+        self._mock_deals[deal_id] = {
+            "ID": deal_id,
+            **{k: v for k, v in fields.items() if v not in (None, "")},
+        }
+        return deal_id
+
+    async def find_deal_ids_by_field(self, code: str, value: str) -> list[int]:
+        return [
+            int(deal_id)
+            for deal_id, deal in self._mock_deals.items()
+            if str(deal.get(code) or "") == str(value)
+        ]
+
+    async def set_deal_rows(self, deal_id: int, rows: list[dict[str, Any]]) -> None:
+        self._mock_product_rows[("D", int(deal_id))] = [dict(r) for r in rows]
+
+    async def file_payloads_from_lead(self, lead: dict[str, Any]) -> dict[str, Any]:
+        return {}
+
     async def get_entity_enum_ids(self, entity: str) -> dict[str, dict[str, str]]:
         """{field_code: {label_lower: option_id}} for the admission choice fields."""
         from app.services.admission_fields import FIELDS
@@ -4809,6 +4832,50 @@ class RealBitrixClient:
                 str(result)[:300],
             )
         return success
+
+    # ── cards made by the app (one per course) ───────────────────────────────
+    async def add_deal(self, fields: dict[str, Any]) -> int:
+        result = await self._call(
+            "crm.deal.add",
+            {"fields": {k: v for k, v in fields.items() if v not in (None, "")}},
+        )
+        return int(self._scalar(result))
+
+    async def find_deal_ids_by_field(self, code: str, value: str) -> list[int]:
+        result = await self._call(
+            "crm.deal.list", {"filter": {code: value}, "select": ["ID"]}
+        )
+        rows = self._scalar(result)
+        if isinstance(rows, dict):
+            rows = rows.get("result") or []
+        return [int(r["ID"]) for r in rows or [] if isinstance(r, dict) and r.get("ID")]
+
+    async def set_deal_rows(self, deal_id: int, rows: list[dict[str, Any]]) -> None:
+        """Product rows as they are on the lead: price, quantity, discount and tax kept."""
+        keep = (
+            "productId", "productName", "price", "quantity", "discountTypeId",
+            "discountRate", "discountSum", "taxRate", "taxIncluded", "measureCode",
+            "measureName", "sort",
+        )
+        clean = [
+            {k: row[k] for k in keep if k in row and row[k] is not None}
+            for row in rows
+            if isinstance(row, dict)
+        ]
+        if not clean:
+            return
+        try:
+            await self._call(
+                "crm.item.productrow.set",
+                {"ownerType": "D", "ownerId": int(deal_id), "productRows": clean},
+            )
+        except BitrixApiError:
+            logger.warning("Full product rows refused for deal %s; writing simple rows", deal_id)
+            await self._set_deal_product_rows(int(deal_id), rows)
+
+    async def file_payloads_from_lead(self, lead: dict[str, Any]) -> dict[str, Any]:
+        """Invoice and payment proof files of the lead, ready for a new deal."""
+        return await self._file_payloads_for_b2c_from_sales_or_lead({}, lead)
 
     async def get_entity_enum_ids(self, entity: str) -> dict[str, dict[str, str]]:
         """{field_code: {label_lower: option_id}} for every list field of leads or deals.

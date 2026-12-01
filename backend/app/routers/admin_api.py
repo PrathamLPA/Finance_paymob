@@ -19,6 +19,8 @@ from app.db.data_mode import MODE_LIVE, current_data_mode, set_data_mode
 from app.services.data_reset import clear_mode_data
 from app.models.customer_workflow import CustomerWorkflow
 from app.models.email_log import EmailLog
+from app.models.lead_admission import LeadAdmission  # noqa: F401  (registers the table)
+from app.models.workflow_card import WorkflowCard  # noqa: F401  (registers the table)
 from app.models.finance_verification import STATUS_PENDING, FinanceVerification
 from app.models.payment_session import PaymentSession
 from app.models.price_approval import PriceApproval
@@ -606,3 +608,51 @@ def put_admissions(
         pilot_user_ids=body.pilot_user_ids,
         staff_id=admin.id,
     )
+
+
+class CourseCardsBody(BaseModel):
+    enabled: bool
+
+
+@router.get("/course-cards")
+def get_course_cards(
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """One card per course: the switch, what is still to set up, and the cards made."""
+    from app.models.workflow_card import WorkflowCard
+    from app.services.course_cards import CourseCardBuilder
+
+    info = CourseCardBuilder(db).status()
+    rows = db.scalars(select(WorkflowCard).order_by(WorkflowCard.id.desc()).limit(200)).all()
+    leads: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        lead = leads.setdefault(row.lead_id, {"lead_id": row.lead_id, "cards": []})
+        lead["cards"].append(
+            {
+                "kind": row.kind,
+                "course": row.course_name,
+                "deal_id": row.bitrix_deal_id,
+                "amount": str(row.amount) if row.amount is not None else None,
+                "created_at": _iso(row.created_at),
+            }
+        )
+    info["recent"] = list(leads.values())[:20]
+    from app.routers.b24_app import portal_host
+
+    info["portal"] = portal_host()
+    return info
+
+
+@router.put("/course-cards")
+def put_course_cards(
+    body: CourseCardsBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services.course_cards import CourseCardBuilder
+
+    try:
+        return CourseCardBuilder(db).set_on(body.enabled, admin.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

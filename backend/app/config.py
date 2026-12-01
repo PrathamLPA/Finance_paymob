@@ -279,6 +279,25 @@ class Settings(BaseSettings):
     b24_app_application_token: str = ""
     # Seconds to gather one save's burst of lead events before looking at the products.
     admissions_event_debounce_seconds: float = 2.5
+    # ── One card per course (multi-course leads), switched in Settings (default off) ──
+    # Deal text field holding the app's card key ("LP-<lead>-<kind>-<n>"). Bitrix robots
+    # that create or copy deals get the condition "this field is empty".
+    bitrix_field_deal_card_key: str = ""
+    # Lead text field the app fills ("Yes") before Deal Won; lead robots that convert or
+    # create deals get the condition "this field is empty".
+    bitrix_field_lead_cards_by_app: str = ""
+    course_cards_sales_stage_paid: str = "C16:WON"
+    course_cards_sales_stage_partial: str = "C16:NEW"
+    course_cards_ops_stage: str = "C42:NEW"
+    course_cards_finance_category: str = "44"
+    course_cards_finance_stage: str = "C44:PREPAYMENT_INVOIC"
+    course_cards_balance_due_category: str = "22"
+    course_cards_balance_due_stage: str = "C22:NEW"
+    course_cards_current_revenue_category: str = "20"
+    course_cards_current_revenue_stage: str = "C20:NEW"
+    course_cards_general_stage: str = "NEW"
+    # Owner of the whole-order money cards (the robots use user 8 today).
+    course_cards_money_owner_id: str = "8"
     bitrix_complete_industry_domain_enum: str = ""
     bitrix_complete_department_enum: str = ""
     bitrix_complete_mode_of_training_enum: str = ""
