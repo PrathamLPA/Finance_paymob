@@ -89,6 +89,22 @@ class PaymentSummary:
     payment_status: str | None = None
 
 
+def share_of(summary: "PaymentSummary", ratio: Decimal) -> "PaymentSummary":
+    """The same payment summary for a card that stands for part of the order."""
+    if ratio == 1:
+        return summary
+    cent = Decimal("0.01")
+    return PaymentSummary(
+        total_amount=(summary.total_amount * ratio).quantize(cent),
+        amount_paid=(summary.amount_paid * ratio).quantize(cent),
+        remaining_balance=(summary.remaining_balance * ratio).quantize(cent),
+        currency=summary.currency,
+        latest_transaction_id=summary.latest_transaction_id,
+        payment_percentage=summary.payment_percentage,
+        payment_status=summary.payment_status,
+    )
+
+
 class BitrixIntegration(Protocol):
     async def get_lead(self, lead_id: int) -> dict[str, Any]: ...
 

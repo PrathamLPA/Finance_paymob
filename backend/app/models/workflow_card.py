@@ -21,6 +21,8 @@ KIND_FINANCE = "finance"
 KIND_BALANCE_DUE = "balance_due"
 KIND_CURRENT_REVENUE = "current_revenue"
 KIND_GENERAL = "general"
+# The student's Account Management card, made only when they have none yet.
+KIND_AM = "am"
 
 
 class WorkflowCard(Base):

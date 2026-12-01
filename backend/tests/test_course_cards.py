@@ -83,9 +83,10 @@ async def test_three_courses_make_three_sales_three_ops_and_one_of_each_money_ca
 
     rows = db_session.scalars(select(WorkflowCard).where(WorkflowCard.lead_id == 401)).all()
     kinds = sorted(r.kind for r in rows)
-    assert kinds == ["balance_due", "current_revenue", "finance", "general",
+    assert kinds == ["am", "balance_due", "current_revenue", "finance", "general",
                      "ops", "ops", "ops", "sales", "sales", "sales"]
-    deals = {r.kind + (r.course_name or ""): bitrix._mock_deals[r.bitrix_deal_id] for r in rows}
+    deals = {r.kind + (r.course_name or ""): bitrix._mock_deals[r.bitrix_deal_id]
+             for r in rows if r.kind != "am"}
 
     # Every card is on the lead's contact and carries the lead's own fields.
     contact = bitrix._mock_leads[401]["CONTACT_ID"]
@@ -165,7 +166,8 @@ async def test_payment_makes_the_cards_and_moves_the_lead_to_deal_won(db_session
         workflow, txn, amount=Decimal("10000"), currency="AED"
     )
     cards = db_session.scalars(select(WorkflowCard).where(WorkflowCard.lead_id == 405)).all()
-    assert len(cards) == 8  # 2 Sales + 2 Ops + Finance, Balance Due, Current Revenue, General
+    # 2 Sales + 2 Ops + Finance, Balance Due, Current Revenue, General + the new student's AM card
+    assert len(cards) == 9
     assert str(bitrix._mock_leads[405]["STATUS_ID"]).upper() == "CONVERTED"
     sales = [bitrix._mock_deals[c.bitrix_deal_id] for c in cards if c.kind == "sales"]
     assert all(s["STAGE_ID"] == "C16:WON" for s in sales)  # paid in full
@@ -195,3 +197,57 @@ def test_admin_switch_needs_setup(client, db_session, monkeypatch):
     assert info["enabled"] is False and info["missing_setup"]
     res = client.put("/api/staff/admin/course-cards", headers=headers, json={"enabled": True})
     assert res.status_code == 400 and "robots" in res.json()["detail"]
+
+
+async def test_new_student_gets_one_am_card_made_like_bitrix_cleanup(db_session, cards_ready):
+    bitrix = _lead(410, (1420, "ACCA", 6000), (1500, "CMA", 3500))
+    contact = bitrix._mock_leads[410]["CONTACT_ID"]
+    result = await CourseCardBuilder(db_session).build(_workflow(db_session, 410))
+    am = [c for c in result["cards"] if c["kind"] == "am"]
+    assert len(am) == 1
+    card = bitrix._mock_deals[am[0]["deal_id"]]
+    assert card["CATEGORY_ID"] == "48" and card["STAGE_ID"] == "C48:NEW"
+    assert card["ASSIGNED_BY_ID"] == "163368" and str(card["CONTACT_ID"]) == str(contact)
+    assert card["UF_CRM_CONTACT_CLASS"] == "AM Contact" and card["TITLE"] == "Sam Student"
+    # Nothing from the sale on it: no products, no amounts, no card key.
+    assert ("D", am[0]["deal_id"]) not in bitrix._mock_product_rows
+    assert "OPPORTUNITY" not in card and KEY not in card
+    # Running again does not make a second AM card.
+    await CourseCardBuilder(db_session).build(
+        db_session.scalar(select(CustomerWorkflow).where(CustomerWorkflow.bitrix_lead_id == 410))
+    )
+    assert sum(1 for d in bitrix._mock_deals.values() if d.get("CATEGORY_ID") == "48") == 1
+
+
+async def test_returning_student_keeps_their_am_card(db_session, cards_ready):
+    bitrix = _lead(411, (1420, "ACCA", 6000), (1500, "CMA", 3500))
+    contact = bitrix._mock_leads[411]["CONTACT_ID"]
+    bitrix._mock_deals[880411] = {"ID": 880411, "CATEGORY_ID": "48", "CONTACT_ID": contact}
+    result = await CourseCardBuilder(db_session).build(_workflow(db_session, 411))
+    assert not [c for c in result["cards"] if c["kind"] == "am"]
+    assert sum(1 for d in bitrix._mock_deals.values() if d.get("CATEGORY_ID") == "48") == 1
+
+
+async def test_later_payments_give_every_card_its_own_share(db_session, cards_ready):
+    from app.services.payment_threshold_service import PaymentThresholdService
+
+    bitrix = _lead(412, (1420, "ACCA", 6500), (1500, "CMA", 3500))
+    workflow = _workflow(db_session, 412, total="10000", paid="5000")
+    await CourseCardBuilder(db_session).build(workflow)
+    db_session.refresh(workflow)
+
+    workflow.amount_paid = Decimal("8000")  # the 2nd instalment arrives
+    db_session.commit()
+    await PaymentThresholdService(db_session, get_settings()).apply_after_payment(
+        workflow, latest_transaction_id="CASH-412-2"
+    )
+    paid_field = get_settings().bitrix_field_deal_amount_paid
+    by_kind = {}
+    for card in workflow.cards:
+        by_kind.setdefault(card.kind + (card.course_name or ""), bitrix._mock_deals[card.bitrix_deal_id])
+    assert by_kind["salesACCA"][paid_field] == "5200.00"   # 8000 x 65%
+    assert by_kind["salesCMA"][paid_field] == "2800.00"    # 8000 x 35%
+    assert by_kind["opsCMA"][paid_field] == "2800.00"
+    for kind in ("finance", "balance_due", "current_revenue", "general"):
+        assert by_kind[kind][paid_field] == "8000.00"
+    assert paid_field not in by_kind["am"]                  # the AM card is left clean

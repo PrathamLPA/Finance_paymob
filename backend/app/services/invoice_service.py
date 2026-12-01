@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.integrations.base import InvoiceReference, PaymentSummary
+from app.integrations.base import InvoiceReference, PaymentSummary, share_of
 from app.integrations.factory import get_bitrix_client, get_email_client, get_zoho_client
 from app.models.customer_workflow import CustomerWorkflow
 from app.models.payment_transaction import PaymentTransaction
@@ -299,7 +299,9 @@ class InvoiceService:
                 continue
             try:
                 await self.bitrix.attach_invoice_reference(deal_id, invoice)
-                await self.bitrix.update_deal_payment_summary(deal_id, summary)
+                await self.bitrix.update_deal_payment_summary(
+                    deal_id, share_of(summary, workflow.deal_share(deal_id))
+                )
                 logger.info(
                     "Invoice fields updated on Bitrix deal %s | invoice=%s",
                     deal_id,

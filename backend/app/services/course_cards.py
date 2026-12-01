@@ -9,7 +9,8 @@ a lead with two or more courses:
                  the payment and admission details)
   * per order:   one Finance, one Balance Due, one Current Revenue and one General card
                  (every product, the full total and the full payment)
-  * AM card:     none; bitrix-cleanup keeps exactly one AM card per student
+  * AM card:     for a new student only, made exactly the way bitrix-cleanup makes one
+                 (contact only, nothing from the sale); a returning student keeps theirs
 
 Every card carries every lead field (lead_to_deal_fields.json, worked out from real
 conversions), the lead's contact and company, and the payment details. The lead gets a
@@ -40,6 +41,7 @@ from app.models.workflow_card import (
     KIND_BALANCE_DUE,
     KIND_CURRENT_REVENUE,
     KIND_FINANCE,
+    KIND_AM,
     KIND_GENERAL,
     KIND_OPS,
     KIND_SALES,
@@ -334,6 +336,10 @@ class CourseCardBuilder:
                 finance_id = deal_id
             made.append({"kind": kind, "deal_id": deal_id})
 
+        am_id = await self._am_card(workflow, lead)
+        if am_id:
+            made.append({"kind": KIND_AM, "deal_id": am_id})
+
         workflow.sales_deal_id = sales_ids[0]
         workflow.finance_deal_id = finance_id
         workflow.b2c_deal_id = ops_ids[0]
@@ -393,6 +399,64 @@ class CourseCardBuilder:
         record.bitrix_deal_id = int(deal_id)
         self.db.commit()
         return int(deal_id)
+
+
+    async def _am_card_impl(self, workflow: CustomerWorkflow, lead: dict[str, Any]) -> int | None:
+        lead_id = int(workflow.bitrix_lead_id)
+        contact_id = int(lead.get("CONTACT_ID") or 0)
+        key = f"LP-{lead_id}-am-1"
+        record = self.db.scalar(select(WorkflowCard).where(WorkflowCard.card_key == key))
+        if record is not None and record.bitrix_deal_id:
+            return int(record.bitrix_deal_id)
+        category = str(self.settings.course_cards_am_category or "48")
+        existing = await self.bitrix.list_deals_in_category(
+            category_id=category, contact_id=contact_id
+        )
+        if existing:
+            if record is None:
+                # A returning student: their one AM card stays as it is (the purchase is
+                # noted on it separately).
+                return None
+            # Made just before a crash: take it instead of making another.
+            deal_id = int(sorted(existing, key=lambda c: int(c["ID"]))[-1]["ID"])
+        else:
+            if record is None:
+                record = WorkflowCard(
+                    workflow_id=workflow.id, lead_id=lead_id, card_key=key, kind=KIND_AM,
+                    category_id=category,
+                )
+                self.db.add(record)
+                self.db.commit()
+            contact = await self.bitrix.get_contact(contact_id) or {}
+            name = " ".join(
+                part for part in (
+                    str(contact.get(k) or "").strip() for k in ("NAME", "SECOND_NAME", "LAST_NAME")
+                ) if part
+            ) or str(lead.get("TITLE") or workflow.customer_name or f"Contact {contact_id}")
+            # Exactly what bitrix-cleanup puts on a new AM card: nothing from the sale.
+            deal_id = await self.bitrix.add_deal(
+                {
+                    "TITLE": name,
+                    "CATEGORY_ID": category,
+                    "STAGE_ID": self.settings.course_cards_am_stage or "C48:NEW",
+                    "ASSIGNED_BY_ID": self.settings.course_cards_am_owner_id or "163368",
+                    "CONTACT_ID": contact_id,
+                    "UF_CRM_CONTACT_CLASS": "AM Contact",
+                }
+            )
+        record.bitrix_deal_id = int(deal_id)
+        self.db.commit()
+        logger.info("AM card for a new student | lead=%s contact=%s deal=%s", lead_id, contact_id, deal_id)
+        return int(deal_id)
+
+    async def _am_card(self, workflow: CustomerWorkflow, lead: dict[str, Any]) -> int | None:
+        """A new student's one AM card. Never stops the other cards: on a failure the
+        bitrix-cleanup backfill still gives the student a card later."""
+        try:
+            return await self._am_card_impl(workflow, lead)
+        except Exception:
+            logger.exception("AM card not made | lead=%s", workflow.bitrix_lead_id)
+            return None
 
 
 def cards_for_lead(db: Session, lead_id: int) -> list[WorkflowCard]:

@@ -298,6 +298,10 @@ class Settings(BaseSettings):
     course_cards_general_stage: str = "NEW"
     # Owner of the whole-order money cards (the robots use user 8 today).
     course_cards_money_owner_id: str = "8"
+    # A new student's AM card, made the way bitrix-cleanup makes it (contact only).
+    course_cards_am_category: str = "48"
+    course_cards_am_stage: str = "C48:NEW"
+    course_cards_am_owner_id: str = "163368"
     bitrix_complete_industry_domain_enum: str = ""
     bitrix_complete_department_enum: str = ""
     bitrix_complete_mode_of_training_enum: str = ""

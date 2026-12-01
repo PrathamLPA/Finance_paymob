@@ -18,7 +18,7 @@ has its admission details, the app makes the cards itself:
 | Balance Due | one | same as Finance |
 | Current Revenue | one | same as Finance |
 | General | one | same as Finance |
-| Account Management | none | bitrix-cleanup keeps one AM card per student, as now |
+| Account Management | one, new students only | made the way bitrix-cleanup makes it: contact only, owner Account Management, stage New Account Assigned, Contact Classification AM Contact. A returning student keeps their card and gets a "New purchase" note |
 
 - **Contact.** Every card sits on the lead's contact.
 - **Lead fields.** Every lead field goes onto the matching deal field: 249 lead fields, worked
@@ -43,9 +43,9 @@ has its admission details, the app makes the cards itself:
    - On the **lead** robots (Deal Won / conversion): *Cards made by Finance app* **is empty**.
    - On the **Sales pipeline** robots that copy into General, Finance, Balance Due, B2C
      Operations and Current Revenue: *Finance app card key* **is empty**.
-   - **Not** on the robot that copies into **Account Management**. It must keep running:
-     that is how a student gets an AM card, and bitrix-cleanup strips the copies and merges
-     them into one card per student.
+   - The robot that copies into **Account Management** gets the same condition: the app
+     makes the new student's one AM card itself. (Leads without the marker still get theirs
+     from the robot, and bitrix-cleanup merges copies as today.)
 
    Leads without the marker behave exactly as today.
 4. **Staff app:** Settings → **One card per course** → switch on. The switch stays

@@ -87,6 +87,10 @@ class CustomerWorkflow(Base):
         cascade="all, delete-orphan",
         order_by="WorkflowInstallment.installment_number",
     )
+    # Cards the app made itself for this lead (one Sales and Ops card per course, etc.).
+    cards: Mapped[list["WorkflowCard"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="WorkflowCard.id"
+    )
 
     @property
     def remaining_balance(self) -> Decimal:
@@ -104,6 +108,10 @@ class CustomerWorkflow(Base):
                 except (TypeError, ValueError):
                     continue
         candidates.append(self.b2c_deal_id)
+        # Every card the app made (not the AM card: bitrix-cleanup keeps it clean).
+        for card in self.cards or []:
+            if card.kind != "am":
+                candidates.append(card.bitrix_deal_id)
         for raw in candidates:
             if not raw:
                 continue
@@ -116,6 +124,17 @@ class CustomerWorkflow(Base):
             seen.add(deal_id)
             ordered.append(deal_id)
         return ordered
+
+    def deal_share(self, deal_id: int) -> Decimal:
+        """Part of the order a card stands for: a course's Sales or Ops card shows its own
+        share (course price / all course prices); every other card shows the whole order."""
+        per_course = [c for c in self.cards or [] if c.kind == "sales" and c.amount is not None]
+        total = sum((Decimal(c.amount) for c in per_course), Decimal("0"))
+        for card in self.cards or []:
+            if card.bitrix_deal_id == int(deal_id) and card.kind in ("sales", "ops"):
+                if total > 0 and card.amount is not None:
+                    return Decimal(card.amount) / total
+        return Decimal("1")
 
     @property
     def is_first_payment_pending(self) -> bool:
@@ -151,3 +170,6 @@ class CustomerWorkflow(Base):
         if self.amount_paid > 0:
             return STATUS_PARTIAL
         return STATUS_PENDING
+
+
+from app.models.workflow_card import WorkflowCard  # noqa: E402  (resolves `cards`)

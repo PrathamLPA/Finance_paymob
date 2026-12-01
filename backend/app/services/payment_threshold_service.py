@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.integrations.base import PaymentSummary
+from app.integrations.base import PaymentSummary, share_of
 from app.integrations.factory import get_bitrix_client
 from app.models.customer_workflow import (
     STATUS_PAID,
@@ -57,7 +57,9 @@ class PaymentThresholdService:
             if not deal_id:
                 continue
             try:
-                await self.bitrix.update_deal_payment_summary(deal_id, summary)
+                await self.bitrix.update_deal_payment_summary(
+                    deal_id, share_of(summary, workflow.deal_share(deal_id))
+                )
             except Exception:
                 logger.exception("Failed to update payment summary on deal %s", deal_id)
 

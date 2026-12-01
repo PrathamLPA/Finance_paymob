@@ -381,6 +381,7 @@ const CARD_LABELS: Record<string, string> = {
   balance_due: "Balance Due",
   current_revenue: "Current Revenue",
   general: "General",
+  am: "AM card",
 };
 
 function CourseCardsCard() {
@@ -426,8 +427,9 @@ function CourseCardsCard() {
         <CardDescription>
           When a paid lead has several courses, the app makes one Sales card and one B2C Ops card per
           course, plus one Finance, Balance Due, Current Revenue and General card for the whole order.
-          Every card gets all the lead&apos;s details and sits on the same contact. The AM card stays
-          with bitrix-cleanup (one per student). Leads with one course are not affected.
+          Every card gets all the lead&apos;s details and sits on the same contact. A new student also gets
+          their one AM card (contact only, as bitrix-cleanup makes it). Later payments update every card
+          with its own share. Leads with one course are not affected.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
