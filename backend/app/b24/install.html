@@ -119,10 +119,13 @@
       say('No users found to set the popup up for.', 'bad');
       return;
     }
-    var bound = 0;
+    var bound = 0, errors = {};
     ids.forEach(function (id) {
+      // Bitrix keeps one binding per handler address, so each person gets their own
+      // address (the server ignores the ?u= part).
       steps.push([everyone ? null : 'Popup frame for user ' + id, 'placement.bind',
-        { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker, USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, false]);
+        { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker + '?u=' + parseInt(id, 10),
+          USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, false]);
     });
     var failed = false;
     unbindWorker().then(function () {
@@ -131,7 +134,9 @@
         return chain.then(function () {
           if (failed) return;
           return call(s[1], s[2]).then(function (r) {
-            if (s[1] === 'placement.bind' && s[2].PLACEMENT === 'PAGE_BACKGROUND_WORKER' && !r.error) bound++;
+            if (s[1] === 'placement.bind' && s[2].PLACEMENT === 'PAGE_BACKGROUND_WORKER') {
+              if (r.error) errors[r.error] = (errors[r.error] || 0) + 1; else bound++;
+            }
             if (!s[0]) return;  // one line for all users, below
             if (r.error && s[3]) { failed = true; say(s[0] + ': ' + r.error, 'bad'); }
             else say(s[0] + (r.error ? ' (nothing to do)' : ''), 'ok');
@@ -140,7 +145,9 @@
       }, Promise.resolve());
     }).then(function () {
       if (failed) { say('Stopped. Nothing else was changed; fix the error and press Install again.', 'bad'); return; }
-      if (everyone) say('Popup frame for ' + bound + ' of ' + ids.length + ' employees', bound ? 'ok' : 'bad');
+      say('Popup frame for ' + bound + ' of ' + ids.length + (everyone ? ' employees' : ' users'),
+        bound === ids.length ? 'ok' : 'bad');
+      Object.keys(errors).forEach(function (e) { say(errors[e] + ' not set up: ' + e, 'bad'); });
       say('Done. Everyone has to reload Bitrix once. New employees: press Install / update again.', 'ok');
       showStatus();
       try { BX24.installFinish(); } catch (e) {}
