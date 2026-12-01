@@ -2656,6 +2656,11 @@ class WorkflowOrchestrator:
         )
         held_again = bool(cp.meta.get("admission_hold"))
         admissions.mark_released(int(lead_id), not held_again and not self.last_problems)
+        if not held_again:
+            # A step that failed here (trigger, cards) is retried by the follow-up recovery.
+            from app.services.payment_followup import record_outcome
+
+            record_outcome(self.db, target, self.last_problems)
         self.db.commit()
         return list(self.last_problems)
 

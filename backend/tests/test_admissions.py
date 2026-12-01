@@ -364,3 +364,49 @@ def test_admin_can_switch_the_popup_and_set_the_pilot(client, db_session, monkey
     assert res.json()["popup_enabled"] is False and res.json()["pilot_user_ids"] == [7, 9]
     info = client.get("/api/staff/admin/admissions", headers=headers).json()
     assert info["enabled"] is True and info["leads_waiting"] == 0
+
+
+async def test_no_popup_on_a_lead_that_is_already_won_or_lost(db_session, admissions_on):
+    bitrix = _products(350, (1420, "ACCA"))
+    bitrix.seed_lead(350, email="old@example.com", name="Old Lead", amount=Decimal("1000"))
+    bitrix._mock_leads[350]["STATUS_ID"] = "CONVERTED"
+    queue = admission_push.subscribe(7)
+    result = await AdmissionService(db_session).products_changed(350, 7)
+    assert result["status"] == "closed_lead" and queue.empty()
+
+
+async def test_integration_writes_are_ignored_without_any_bitrix_read(db_session, admissions_on, monkeypatch):
+    calls = []
+
+    async def no_read(lead_id):
+        calls.append(lead_id)
+        return None
+
+    monkeypatch.setattr(b24_app, "_actor_from_lead", no_read)
+    await b24_app._note_event(351, 31)  # bitrix-cleanup's own write
+    assert 351 not in b24_app._pending and calls == []
+    await b24_app._note_event(352, 7)   # a person's save is gathered for the popup
+    assert 352 in b24_app._pending
+    b24_app.reset_pending()
+
+
+async def test_a_release_that_fails_is_left_for_the_follow_up_retry(db_session, admissions_on, monkeypatch):
+    settings = admissions_on
+    bitrix = _products(353, (1420, "ACCA"))
+    bitrix.seed_lead(353, email="sam@example.com", name="Sam", amount=Decimal("1000"))
+    settings.bitrix_invoice_sent_trigger_url = "https://bitrix.test/rest/trigger/?target=LEAD_{{ID}}"
+    settings.bitrix_backend_convert_lead_to_sales = False
+    workflow, txn = _paid(db_session, 353)
+    orchestrator = WorkflowOrchestrator(db_session, settings)
+    await orchestrator.apply_recorded_payment(workflow, txn, amount=Decimal("1000.00"), currency="AED")
+    assert db_session.get(LeadAdmissionState, 353).hold_status == "held"
+
+    async def broken_trigger(lead_id):
+        raise RuntimeError("Bitrix down")
+
+    monkeypatch.setattr(bitrix, "trigger_invoice_sent", broken_trigger)
+    await AdmissionService(db_session).save(353, [{"key": "p:1420", "values": FULL}], user_id=7, user_name="A")
+    problems = await WorkflowOrchestrator(db_session, settings).release_admission_hold(353)
+    assert problems
+    db_session.refresh(txn)
+    assert txn.post_state == "problem"  # the recovery loop picks this up and tries again

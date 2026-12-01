@@ -32,7 +32,6 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.session import get_db
-from app.models.lead_admission import LeadAdmissionState
 from app.services import admission_push
 from app.services.admission_service import AdmissionService
 
@@ -332,6 +331,10 @@ async def _note_event(lead_id: int, actor: int | None) -> None:
         if not service.popup_enabled():
             return
         skip = service.skip_user_ids()
+        if actor is not None and actor in skip and lead_id not in _pending:
+            # An integration's write (bitrix-cleanup runs as user 31 after every save):
+            # nothing for a person to fill, and no Bitrix read for it.
+            return
         item = _pending.setdefault(lead_id, {})
         if actor is None and "actor" not in item:
             item["actor"] = None  # reserve, so one burst reads the lead once
@@ -339,8 +342,7 @@ async def _note_event(lead_id: int, actor: int | None) -> None:
         if actor is not None and actor not in skip:
             # A person's save wins over the integrations' writes that follow it.
             item["actor"] = actor
-        tracked = db.get(LeadAdmissionState, lead_id) is not None
-        if not (service.may_prompt(item.get("actor")) or tracked):
+        if not service.may_prompt(item.get("actor")):
             if item.get("handle") is None:
                 _pending.pop(lead_id, None)
             return

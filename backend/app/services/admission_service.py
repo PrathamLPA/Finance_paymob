@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 SETTING_POPUP = "admissions_popup_enabled"
 SETTING_PILOT = "admissions_pilot_user_ids"
 SETTING_APP_TOKEN = "b24_app_application_token"
+# Won or lost: the lead is finished, so it never asks for details.
+CLOSED_LEAD_STAGES = {"CONVERTED", "JUNK"}
 
 # product id -> (checked at, is an add-on such as a lab or study material)
 _ADDON_CACHE: dict[int, tuple[float, bool]] = {}
@@ -367,6 +369,13 @@ class AdmissionService:
             return {"status": "not_prompted", "lead_id": lead_id, "actor": actor_id}
         if state.last_prompt_sig == sig and state.last_prompt_user_id == actor_id:
             return {"status": "already_prompted", "lead_id": lead_id}
+        try:
+            lead = await self.bitrix.get_lead(int(lead_id))
+            if str(lead.get("STATUS_ID") or "").upper() in CLOSED_LEAD_STAGES:
+                # An old lead edited after the sale: nothing to fill any more.
+                return {"status": "closed_lead", "lead_id": lead_id}
+        except Exception:
+            logger.warning("Admissions: could not read lead stage | lead=%s", lead_id)
         sent = await self.prompt(lead_id, int(actor_id), missing, reason="products")
         state = self.state(lead_id)
         state.last_prompt_sig = sig[:4000]
