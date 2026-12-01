@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -34,6 +35,93 @@ def _redact_sensitive(value: Any) -> Any:
     if isinstance(value, list):
         return [_redact_sensitive(item) for item in value]
     return value
+
+
+async def _payment_mode_switched(
+    orchestrator: Any,
+    db: Session,
+    workflow: Any,
+    active_session: Any,
+    lead: dict[str, Any],
+    lead_id: int,
+) -> bool:
+    """The agent changed Payment Mode in Bitrix (e.g. Card -> Cash) after a link was sent
+    and pressed Generate Payment Link again, before the customer paid or chose a method.
+
+    Then the old link no longer matches what the agent arranged: cancel it (and an
+    untouched cash case) so a new one is made for the new mode. Nothing changes once
+    the customer has picked a method on the link or the mode is blank.
+    """
+    from app.models.cash_collection import (
+        STATUS_CANCELLED,
+        STATUS_CLAIMED,
+        STATUS_OPEN,
+        CashCollection,
+    )
+    from app.models.payment_session import CHANNEL_ONLINE
+    from app.services.payment_mode import (
+        is_payment_mode_blank,
+        resolve_session_channel_from_bitrix,
+    )
+
+    settings = get_settings()
+    number = int(getattr(active_session, "installment_number", None) or 1)
+    if getattr(active_session, "customer_payment_mode", None):
+        return False  # the customer already chose how to pay on the link
+    if is_payment_mode_blank(lead, installment_number=number, settings=settings):
+        return False
+    try:
+        wanted = await resolve_session_channel_from_bitrix(
+            lead,
+            installment_number=number,
+            settings=settings,
+            bitrix=orchestrator.bitrix,
+            allow_cross_installment_fallback=False,
+        )
+    except Exception:
+        logger.exception("Could not read Payment Mode for lead %s", lead_id)
+        return False
+    current = (getattr(active_session, "channel", None) or CHANNEL_ONLINE).strip().lower()
+    if not wanted or str(wanted).strip().lower() == current:
+        return False
+
+    claimed = db.scalars(
+        select(CashCollection.id).where(
+            CashCollection.workflow_id == workflow.id,
+            CashCollection.status == STATUS_CLAIMED,
+        )
+    ).first()
+    if claimed:
+        return False  # Finance is already collecting the cash: leave it alone
+
+    expired = orchestrator.session_service.expire_active_sessions_for_workflow(workflow)
+    cancelled = 0
+    for case in db.scalars(
+        select(CashCollection).where(
+            CashCollection.workflow_id == workflow.id,
+            CashCollection.status == STATUS_OPEN,
+        )
+    ).all():
+        case.status = STATUS_CANCELLED
+        cancelled += 1
+    db.commit()
+    logger.info(
+        "Payment mode changed in Bitrix before payment | lead=%s %s -> %s | "
+        "links cancelled=%s cash cases cancelled=%s",
+        lead_id, current, wanted, expired, cancelled,
+    )
+    try:
+        await orchestrator.bitrix.add_timeline_comment(
+            entity_type="LEAD",
+            entity_id=int(lead_id),
+            comment=(
+                f"Payment mode changed to {str(wanted).replace('_', ' ')} before payment. "
+                "The previous payment link is cancelled; the new one follows."
+            ),
+        )
+    except Exception:
+        logger.exception("Mode-change comment failed | lead=%s", lead_id)
+    return True
 
 
 def _lead_summary(lead: dict[str, Any]) -> dict[str, Any]:
@@ -509,6 +597,10 @@ async def bitrix24_webhook(
         previous_stage = workflow.bitrix_lead_stage_id or ""
         entered_stage = previous_stage != stage_id
         active_session = orchestrator.session_service.get_active_session_for_workflow(workflow)
+        if active_session and await _payment_mode_switched(
+            orchestrator, db, workflow, active_session, lead, lead_id
+        ):
+            active_session = None  # the old link is cancelled: make one for the new mode
         if active_session:
             # Customer chooses payment mode on the link; do not replace the session
             # when Bitrix Payment Mode UF changes.
