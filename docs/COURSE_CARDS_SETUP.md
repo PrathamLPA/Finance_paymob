@@ -63,3 +63,39 @@ On a test lead:
    - All the cards are on the same contact.
    - Settings → One card per course lists them with links.
    - **No** extra robot-made cards appeared. If some did, a robot is missing its condition.
+
+# Cross-sell split (leads with 2+ courses)
+
+A separate switch in Settings, off by default. When a paid lead with several courses
+reaches Deal Won (every course has its admission details):
+
+- **The parent lead keeps its first course** (with its lab / study material) and its share
+  of the payment.
+- **Every other course becomes a new lead** titled `Cross-sell - <lead> - <course>` with:
+  - every field of the parent (contact, company, source, phone and email, every custom
+    field) and its file fields (payment proof, invoice);
+  - that course's products and price, and its share of the payment (split by course price);
+  - that course's admission details, so nobody is asked for them again;
+  - a timeline comment with the payment summary, then a copy of every comment on the
+    parent's timeline with its attached files;
+  - the "Cross-sell of lead" key (`LP-<parent>-xs-<n>`).
+- **The trigger:** each new lead goes through the same Bitrix trigger as the parent, so the
+  robots make its cards like any paid lead's.
+- **Safe to retry:** the split is recorded in `lead_splits`, so a retry or restart never
+  makes a lead twice, copies comments twice or triggers twice.
+
+## Setup
+
+1. Create the field (with the others): `python backend/scripts/create_course_card_fields.py --create`
+2. Railway: `BITRIX_FIELD_LEAD_CROSSSELL_KEY=UF_CRM_LP_CROSSSELL_KEY`
+3. **bitrix-cleanup (to change later):** leave leads alone that have the "Cross-sell of lead"
+   field set (or a title starting with `Cross-sell - `). Until then it may classify them as
+   Repeated and re-route their owner.
+4. Settings → **Cross-sell split** → on.
+
+## Not covered yet
+
+- **Later instalments** are recorded on the parent lead's cards. The cross-sell leads' cards
+  keep the first payment's share.
+- **Emails, calls and other activities** stay on the parent. Only timeline comments and
+  their files are copied.

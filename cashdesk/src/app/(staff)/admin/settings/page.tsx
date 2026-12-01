@@ -177,6 +177,8 @@ function SettingsPage() {
 
       <AdmissionsCard />
 
+      <CrossSellCard />
+
       <CourseCardsCard />
 
       <AmUpdatesCard />
@@ -487,6 +489,117 @@ function CourseCardsCard() {
                     ) : (
                       <span key={i} className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-900">
                         {CARD_LABELS[c.kind] ?? c.kind} (not made yet)
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+type CrossSell = {
+  enabled: boolean;
+  missing_setup: string[];
+  portal: string;
+  recent: { parent_lead_id: number; leads: { course: string; lead_id: number | null; triggered: boolean }[] }[];
+};
+
+function CrossSellCard() {
+  const [info, setInfo] = useState<CrossSell | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<CrossSell>("/api/staff/admin/crosssell")
+      .then(setInfo)
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, []);
+
+  async function toggle(next: boolean) {
+    const message = next
+      ? "Turn ON the cross-sell split? From the next paid lead with 2 or more courses, the lead keeps its first course and every other course becomes a 'Cross-sell' lead (with all its data, payment share, files and timeline), triggered like the parent."
+      : "Turn OFF the cross-sell split? Paid leads keep all their courses again. Leads already split stay as they are.";
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<CrossSell>("/api/staff/admin/crosssell", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: next }),
+      });
+      setInfo((d) => (d ? { ...d, ...res } : d));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const on = Boolean(info?.enabled);
+  const blocked = Boolean(info && info.missing_setup.length && !on);
+  const link = (id: number) =>
+    info?.portal ? `https://${info.portal}/crm/lead/details/${id}/` : undefined;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Cross-sell split (leads with 2+ courses)</CardTitle>
+        <CardDescription>
+          When a paid lead has several courses and every course has its admission details, the lead keeps
+          its first course and every other course becomes a new &quot;Cross-sell&quot; lead. Each new lead gets
+          all the lead&apos;s data and files, its course&apos;s share of the payment, its admission details and a
+          copy of the timeline comments, then goes through the same trigger as the parent.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        {blocked ? (
+          <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <p className="font-medium">Set up before turning on:</p>
+            <ul className="mt-1 list-disc pl-5">
+              {info?.missing_setup.map((m) => <li key={m}>{m}</li>)}
+            </ul>
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm font-medium text-stone-900">{info ? (on ? "On" : "Off") : "Loading..."}</p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label="Cross-sell split"
+            disabled={busy || !info || blocked}
+            onClick={() => toggle(!on)}
+            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+              on ? "bg-teal-800" : "bg-stone-300"
+            }`}
+          >
+            <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
+          </button>
+        </div>
+        {info && info.recent.length ? (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-stone-900">Recent splits</p>
+            {info.recent.map((p) => (
+              <div key={p.parent_lead_id} className="rounded-md border border-stone-200 px-3 py-2 text-sm">
+                <a href={link(p.parent_lead_id)} target="_blank" rel="noreferrer" className="font-medium text-teal-900">
+                  Lead {p.parent_lead_id}
+                </a>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {p.leads.map((l, i) =>
+                    l.lead_id ? (
+                      <a key={i} href={link(l.lead_id)} target="_blank" rel="noreferrer"
+                        className="rounded bg-stone-100 px-2 py-0.5 text-xs text-teal-900 hover:bg-stone-200">
+                        Cross-sell · {l.course}{l.triggered ? "" : " (not triggered yet)"}
+                      </a>
+                    ) : (
+                      <span key={i} className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-900">
+                        {l.course} (not made yet)
                       </span>
                     )
                   )}

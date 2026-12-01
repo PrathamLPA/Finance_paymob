@@ -1,0 +1,351 @@
+"""Cross-sell split: one lead per course once a multi-course lead is paid.
+
+When a paid lead with three courses reaches Deal Won (every course has its admission
+details), and the switch in Settings is on:
+
+  * the lead keeps only its FIRST course (and that course's lab / study material),
+  * every other course becomes a new lead titled "Cross-sell - <lead> - <course>" with:
+      - every field of the parent lead (contact, company, source, notes, all custom fields),
+      - that course's products and price,
+      - the payment information as that course's share (split by course price),
+      - that course's admission details,
+      - the parent's files (payment proof, invoice, every file field),
+      - every comment and file from the parent's timeline, and a summary of the payment,
+  * each cross-sell lead goes through the same Bitrix trigger as the parent, so the robots
+    make its cards exactly as they do for any paid lead.
+
+The parent's own payment fields are set to its share too, so the leads add up to the
+order. Every new lead carries its split key; a retry finds it instead of making another.
+"""
+
+from __future__ import annotations
+
+import logging
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.integrations.factory import get_bitrix_client
+from app.models.app_setting import AppSetting
+from app.models.customer_workflow import CustomerWorkflow
+from app.models.lead_admission import LeadAdmission
+from app.models.lead_split import LeadSplit
+from app.services.course_cards import CENT, scale_money
+
+logger = logging.getLogger(__name__)
+
+SETTING_ENABLED = "crosssell_split_enabled"
+
+# Never copied from the parent: identity, history and what the split sets itself.
+NOT_COPIED = {
+    "ID", "TITLE", "STATUS_ID", "STATUS_SEMANTIC_ID", "STATUS_DESCRIPTION", "OPPORTUNITY",
+    "IS_MANUAL_OPPORTUNITY", "DATE_CREATE", "DATE_MODIFY", "CREATED_BY_ID", "MODIFY_BY_ID",
+    "DATE_CLOSED", "MOVED_BY_ID", "MOVED_TIME", "LAST_ACTIVITY_TIME", "LAST_ACTIVITY_BY",
+    "LAST_COMMUNICATION_TIME", "IS_RETURN_CUSTOMER", "ORIGINATOR_ID", "ORIGIN_ID",
+    "HAS_PHONE", "HAS_EMAIL", "HAS_IMOL", "LEAD_SUMMARY",
+}
+MULTI_FIELDS = ("PHONE", "EMAIL", "WEB", "IM")
+
+
+def _blank(value: Any) -> bool:
+    return value in (None, "", [], {})
+
+
+class CrossSellSplit:
+    def __init__(self, db: Session, settings: Settings | None = None, bitrix: Any = None):
+        self.db = db
+        self.settings = settings or get_settings()
+        self.bitrix = bitrix or get_bitrix_client(self.settings)
+
+    # ── the switch ────────────────────────────────────────────────────────────
+    def is_on(self) -> bool:
+        row = self.db.get(AppSetting, SETTING_ENABLED)
+        return bool(row and row.value == "1")
+
+    def missing_setup(self) -> list[str]:
+        if not (self.settings.bitrix_field_lead_crosssell_key or "").strip():
+            return ["BITRIX_FIELD_LEAD_CROSSSELL_KEY (lead field for the cross-sell key)"]
+        return []
+
+    def active(self) -> bool:
+        return self.is_on() and not self.missing_setup()
+
+    def status(self) -> dict[str, Any]:
+        rows = self.db.scalars(select(LeadSplit).order_by(LeadSplit.id.desc()).limit(200)).all()
+        parents: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            parent = parents.setdefault(row.parent_lead_id, {"parent_lead_id": row.parent_lead_id, "leads": []})
+            parent["leads"].append({"course": row.course_name, "lead_id": row.child_lead_id,
+                                    "triggered": bool(row.triggered)})
+        return {
+            "enabled": self.is_on(),
+            "missing_setup": self.missing_setup(),
+            "recent": list(parents.values())[:20],
+        }
+
+    def set_on(self, on: bool, staff_id: int | None) -> dict[str, Any]:
+        if on and self.missing_setup():
+            raise ValueError("Set up first: " + "; ".join(self.missing_setup()))
+        row = self.db.get(AppSetting, SETTING_ENABLED)
+        if row is None:
+            row = AppSetting(key=SETTING_ENABLED, value="0")
+            self.db.add(row)
+        row.value = "1" if on else "0"
+        row.updated_by_id = staff_id
+        self.db.commit()
+        return self.status()
+
+    # ── planning ──────────────────────────────────────────────────────────────
+    def _plan(self, workflow: CustomerWorkflow, bundles: list[dict[str, Any]]) -> list[LeadSplit]:
+        """Save which course goes to which new lead, once. Later runs reuse the plan."""
+        from app.integrations.bitrix import _bundle_display_name, _bundle_opportunity
+        from app.services.admission_service import product_key
+        from app.integrations.bitrix import CATALOG_PRODUCT_KIND_KEY, is_catalog_addon_kind
+
+        lead_id = int(workflow.bitrix_lead_id)
+        saved = self.db.scalars(
+            select(LeadSplit).where(LeadSplit.parent_lead_id == lead_id).order_by(LeadSplit.id)
+        ).all()
+        if saved:
+            return list(saved)
+        plan: list[LeadSplit] = []
+        for n, bundle in enumerate(bundles[1:], start=1):
+            qty = int(bundle.get("quantity") or 1)
+            products = [dict(p, quantity=qty) for p in bundle["products"]]
+            anchor = next(
+                (p for p in products if not is_catalog_addon_kind(p.get(CATALOG_PRODUCT_KIND_KEY))),
+                products[0],
+            )
+            amount = Decimal(str(_bundle_opportunity(bundle["products"]) or "0")) * qty
+            row = LeadSplit(
+                workflow_id=workflow.id,
+                parent_lead_id=lead_id,
+                split_key=f"LP-{lead_id}-xs-{n}",
+                course_key=product_key(anchor),
+                course_name=_bundle_display_name(bundle["products"])[:500],
+                rows=[{k: v for k, v in p.items() if not str(k).startswith("_")} for p in products],
+                amount=amount.quantize(CENT),
+            )
+            self.db.add(row)
+            plan.append(row)
+        self.db.commit()
+        return plan
+
+    # ── the split ─────────────────────────────────────────────────────────────
+    async def split(
+        self, workflow: CustomerWorkflow, *, fire_trigger: bool
+    ) -> dict[str, Any]:
+        """Split the paid lead. Returns {"status": "split", ...}; anything else = untouched."""
+        from app.integrations.bitrix import (
+            _bundle_opportunity,
+            group_course_product_bundles,
+            payment_field_codes,
+        )
+        from app.services import admission_fields as af
+
+        if not self.active():
+            return {"status": "off"}
+        lead_id = int(workflow.bitrix_lead_id)
+        parent = await self.bitrix.get_lead(lead_id)
+        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
+        bundles = group_course_product_bundles(rows)
+        already = self.db.scalars(
+            select(LeadSplit).where(LeadSplit.parent_lead_id == lead_id)
+        ).first()
+        if len(bundles) < 2 and already is None:
+            return {"status": "single_course"}
+
+        plan = self._plan(workflow, bundles)
+        if already is None:
+            first = bundles[0]
+            first_qty = int(first.get("quantity") or 1)
+            parent_amount = Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty
+        else:
+            parent_amount = sum(
+                (Decimal(str(r.get("price") or 0)) * Decimal(str(r.get("quantity") or 1)) for r in rows),
+                Decimal("0"),
+            )
+        order_total = parent_amount + sum((Decimal(p.amount) for p in plan), Decimal("0"))
+
+        def share(amount: Decimal) -> Decimal:
+            return (amount / order_total) if order_total > 0 else Decimal(1) / Decimal(len(plan) + 1)
+
+        meta = await self.bitrix.get_lead_field_meta()
+        lead_enums = await self.bitrix.get_entity_enum_ids("lead")
+        money_codes = [c for c in payment_field_codes(self.settings) if c]
+        base = self._copyable(parent, meta)
+        try:
+            files = await self.bitrix.lead_file_payloads(parent)
+        except Exception:
+            files = {}
+            logger.exception("Cross-sell: parent files not copied | lead=%s", lead_id)
+        currency = str(parent.get("CURRENCY_ID") or workflow.currency or "AED")
+        title = str(parent.get("TITLE") or workflow.customer_name or f"Lead {lead_id}")
+        prefix = self.settings.crosssell_title_prefix or "Cross-sell - "
+        key_field = self.settings.bitrix_field_lead_crosssell_key
+        records = {
+            r.product_key: r for r in self.db.scalars(
+                select(LeadAdmission).where(LeadAdmission.lead_id == lead_id)
+            ).all()
+        }
+
+        made: list[dict[str, Any]] = []
+        for item in plan:
+            ratio = share(Decimal(item.amount))
+            if not item.child_lead_id:
+                found = await self.bitrix.find_lead_ids_by_field(key_field, item.split_key)
+                if found:
+                    item.child_lead_id = found[0]
+                else:
+                    fields = dict(base)
+                    fields.update(files)
+                    for code in money_codes:
+                        if code in fields:
+                            fields[code] = scale_money(fields[code], ratio)
+                    record = records.get(item.course_key)
+                    if record is not None and record.values:
+                        fields.update(af.to_bitrix_fields(
+                            record.values, entity="lead", enum_ids=lead_enums, currency=currency
+                        ))
+                    fields.update({
+                        "TITLE": f"{prefix}{title} - {item.course_name}",
+                        "STATUS_ID": parent.get("STATUS_ID"),
+                        "OPPORTUNITY": str(Decimal(item.amount).quantize(CENT)),
+                        "CURRENCY_ID": currency,
+                        key_field: item.split_key,
+                    })
+                    item.child_lead_id = await self.bitrix.add_lead(fields)
+                self.db.commit()
+                await self.bitrix.set_lead_product_rows(int(item.child_lead_id), list(item.rows))
+                # Its course already has details: copy them so nobody is asked again.
+                record = records.get(item.course_key)
+                if record is not None and self.db.scalar(
+                    select(LeadAdmission).where(
+                        LeadAdmission.lead_id == int(item.child_lead_id),
+                        LeadAdmission.product_key == item.course_key,
+                    )
+                ) is None:
+                    self.db.add(LeadAdmission(
+                        lead_id=int(item.child_lead_id), product_key=item.course_key,
+                        product_id=record.product_id, product_name=record.product_name,
+                        values=dict(record.values or {}), complete=record.complete,
+                        updated_by_id=record.updated_by_id, updated_by_name=record.updated_by_name,
+                    ))
+                    self.db.commit()
+            if not item.comments_copied:
+                await self._copy_timeline(workflow, parent, item, ratio, currency)
+                item.comments_copied = True
+                self.db.commit()
+            made.append({"course": item.course_name, "lead_id": int(item.child_lead_id)})
+
+        # The parent keeps its first course only, and its share of the payment.
+        if already is None:
+            await self.bitrix.set_lead_product_rows(
+                lead_id,
+                [dict(p, quantity=int(bundles[0].get("quantity") or 1)) for p in bundles[0]["products"]],
+            )
+            parent_fields = {
+                code: scale_money(parent[code], share(parent_amount))
+                for code in money_codes if not _blank(parent.get(code))
+            }
+            if parent_fields:
+                await self.bitrix.update_lead_fields(lead_id, parent_fields)
+            links = ", ".join(f"lead {m['lead_id']} ({m['course']})" for m in made)
+            await self.bitrix.add_timeline_comment(
+                entity_type="lead", entity_id=lead_id,
+                comment=f"Split by course after payment. This lead keeps its first course; "
+                        f"the other courses are now cross-sell leads: {links}.",
+            )
+
+        if fire_trigger:
+            for item in plan:
+                if item.triggered:
+                    continue
+                try:
+                    triggered = await self.bitrix.trigger_invoice_sent(int(item.child_lead_id))
+                except Exception:
+                    triggered = False
+                    logger.exception("Cross-sell lead not triggered | lead=%s", item.child_lead_id)
+                if triggered:
+                    item.triggered = True
+                    self.db.commit()
+                else:
+                    raise RuntimeError(f"The trigger did not run for cross-sell lead {item.child_lead_id}")
+
+        logger.info("Cross-sell split | lead=%s new leads=%s", lead_id, made)
+        return {"status": "split", "leads": made}
+
+    def _copyable(self, parent: dict[str, Any], meta: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        """Every field of the parent that a new lead can take (files are added separately)."""
+        own_markers = {
+            (self.settings.bitrix_field_lead_crosssell_key or "").strip(),
+            (self.settings.bitrix_field_lead_cards_by_app or "").strip(),
+            (self.settings.bitrix_field_admission_status or "").strip(),
+        }
+        out: dict[str, Any] = {}
+        for code, value in parent.items():
+            if code in NOT_COPIED or code in own_markers or code.startswith("~") or _blank(value):
+                continue
+            spec = meta.get(code) or {}
+            if spec.get("isReadOnly") or spec.get("type") == "file":
+                continue
+            if code in MULTI_FIELDS and isinstance(value, list):
+                value = [
+                    {"VALUE": v.get("VALUE"), "VALUE_TYPE": v.get("VALUE_TYPE") or "WORK"}
+                    for v in value if isinstance(v, dict) and v.get("VALUE")
+                ]
+                if not value:
+                    continue
+            out[code] = value
+        return out
+
+    async def _copy_timeline(
+        self,
+        workflow: CustomerWorkflow,
+        parent: dict[str, Any],
+        item: LeadSplit,
+        ratio: Decimal,
+        currency: str,
+    ) -> None:
+        """A payment summary, then every parent timeline comment with its files."""
+        child = int(item.child_lead_id)
+        paid = (Decimal(workflow.amount_paid) * ratio).quantize(CENT)
+        total = Decimal(item.amount).quantize(CENT)
+        await self.bitrix.add_timeline_comment(
+            entity_type="lead", entity_id=child,
+            comment=(
+                f"Cross-sell lead made from lead {parent.get('ID')} after payment.\n"
+                f"Course: {item.course_name}\n"
+                f"This course: {paid:,.2f} paid of {total:,.2f} {currency} "
+                f"(order: {Decimal(workflow.amount_paid):,.2f} paid of "
+                f"{Decimal(workflow.total_amount):,.2f}, status {workflow.payment_status})"
+            ),
+        )
+        comments = await self.bitrix.list_timeline_comments(
+            entity_type="lead", entity_id=int(parent.get("ID") or workflow.bitrix_lead_id)
+        )
+        for comment in comments:
+            files: list[tuple[str, bytes]] = []
+            raw_files = comment.get("FILES") or {}
+            entries = raw_files.values() if isinstance(raw_files, dict) else raw_files
+            missed: list[str] = []
+            for entry in entries or []:
+                if not isinstance(entry, dict):
+                    continue
+                got = await self.bitrix.download_timeline_file(entry)
+                if got:
+                    files.append(got)
+                else:
+                    missed.append(str(entry.get("name") or "file"))
+            text = str(comment.get("COMMENT") or "").strip()
+            when = str(comment.get("CREATED") or "")[:16].replace("T", " ")
+            note = f"[From lead {parent.get('ID')}, {when}]\n{text}".strip()
+            if missed:
+                note += "\n(Files not copied: " + ", ".join(missed) + ")"
+            await self.bitrix.add_timeline_comment(
+                entity_type="lead", entity_id=child, comment=note, files=files or None
+            )

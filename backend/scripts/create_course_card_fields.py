@@ -10,9 +10,14 @@
     before the lead moves to Deal Won. The lead robots that convert or create deals get the
     condition "this field is empty".
 
+  * Lead field "Cross-sell of lead" (UF_CRM_LP_CROSSSELL_KEY): the key of each Cross-sell
+    lead the app splits from a paid lead (LP-<parent>-xs-<n>). bitrix-cleanup can skip
+    leads that have it.
+
 Then set on Railway:
     BITRIX_FIELD_DEAL_CARD_KEY=UF_CRM_LP_CARD_KEY
     BITRIX_FIELD_LEAD_CARDS_BY_APP=UF_CRM_LP_CARDS_BY_APP
+    BITRIX_FIELD_LEAD_CROSSSELL_KEY=UF_CRM_LP_CROSSSELL_KEY
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ FIELDS = (
      "Set by the Finance app on cards it made itself. Do not edit."),
     ("crm.lead.userfield", "LP_CARDS_BY_APP", "Cards made by Finance app",
      "Yes = the Finance app made this lead's cards (one per course). Do not edit."),
+    ("crm.lead.userfield", "LP_CROSSSELL_KEY", "Cross-sell of lead",
+     "Set by the Finance app on a Cross-sell lead it split from a paid lead. Do not edit."),
 )
 
 

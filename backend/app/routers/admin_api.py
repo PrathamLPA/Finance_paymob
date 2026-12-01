@@ -21,6 +21,7 @@ from app.models.customer_workflow import CustomerWorkflow
 from app.models.email_log import EmailLog
 from app.models.lead_admission import LeadAdmission  # noqa: F401  (registers the table)
 from app.models.workflow_card import WorkflowCard  # noqa: F401  (registers the table)
+from app.models.lead_split import LeadSplit  # noqa: F401  (registers the table)
 from app.models.finance_verification import STATUS_PENDING, FinanceVerification
 from app.models.payment_session import PaymentSession
 from app.models.price_approval import PriceApproval
@@ -685,3 +686,35 @@ def put_am_updates(
     return AmPurchaseUpdates(db).set_switches(
         timeline_note=body.timeline_note, todo=body.todo, staff_id=admin.id
     )
+
+
+class CrossSellBody(BaseModel):
+    enabled: bool
+
+
+@router.get("/crosssell")
+def get_crosssell(
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """Cross-sell split: the switch, what is still to set up, recent splits."""
+    from app.routers.b24_app import portal_host
+    from app.services.crosssell_split import CrossSellSplit
+
+    info = CrossSellSplit(db).status()
+    info["portal"] = portal_host()
+    return info
+
+
+@router.put("/crosssell")
+def put_crosssell(
+    body: CrossSellBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services.crosssell_split import CrossSellSplit
+
+    try:
+        return CrossSellSplit(db).set_on(body.enabled, admin.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

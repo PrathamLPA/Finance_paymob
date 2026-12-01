@@ -2442,6 +2442,10 @@ class WorkflowOrchestrator:
                     "Deal Won waits for admission details | lead=%s", workflow.bitrix_lead_id
                 )
                 return
+            if await self._crosssell_step(workflow, fire_trigger=invoice_synced) == "failed":
+                # Some cross-sell leads are missing or not triggered: stop before Deal Won;
+                # the follow-up retry carries on without making any lead twice.
+                return
             try:
                 fields = await admissions.lead_fields(workflow.bitrix_lead_id)
                 if fields:
@@ -2575,6 +2579,23 @@ class WorkflowOrchestrator:
             ).record_purchase(workflow)
             if outcome.get("status") != "failed":
                 cp.mark("am_note")
+
+    async def _crosssell_step(self, workflow: CustomerWorkflow, *, fire_trigger: bool) -> str:
+        """With the Settings switch on and 2+ courses: the lead keeps its first course and
+        every other course becomes a Cross-sell lead. Returns "split", "failed" or another
+        status when the lead is left as it is."""
+        from app.services.crosssell_split import CrossSellSplit
+
+        splitter = CrossSellSplit(self.db, self.settings, self.bitrix)
+        if not splitter.active():
+            return "off"
+        try:
+            result = await splitter.split(workflow, fire_trigger=fire_trigger)
+        except Exception:
+            self._problem("The cross-sell leads were not all made or triggered")
+            logger.exception("Cross-sell split failed | lead=%s", workflow.bitrix_lead_id)
+            return "failed"
+        return str(result.get("status"))
 
     async def _course_cards_step(self, workflow: CustomerWorkflow) -> str:
         """With the Settings option on and 2+ courses on the lead: make one Sales and one

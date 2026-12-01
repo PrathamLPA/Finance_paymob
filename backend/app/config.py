@@ -298,6 +298,11 @@ class Settings(BaseSettings):
     course_cards_general_stage: str = "NEW"
     # Owner of the whole-order money cards (the robots use user 8 today).
     course_cards_money_owner_id: str = "8"
+    # ── Cross-sell split (switch in Settings, default off) ──
+    # Lead text field holding "LP-<parent>-xs-<n>" on each Cross-sell lead the app makes;
+    # it finds the lead again after a restart, and bitrix-cleanup can skip such leads.
+    bitrix_field_lead_crosssell_key: str = ""
+    crosssell_title_prefix: str = "Cross-sell - "
     # A new student's AM card, made the way bitrix-cleanup makes it (contact only).
     course_cards_am_category: str = "48"
     course_cards_am_stage: str = "C48:NEW"

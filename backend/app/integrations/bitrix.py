@@ -2242,6 +2242,29 @@ class MockBitrixClient:
         logger.info("[MockBitrix] Mail '%s' to %s from %s", subject, to_email, sender)
         return True
 
+    # ── cross-sell leads ─────────────────────────────────────────────────────
+    async def get_lead_field_meta(self) -> dict[str, dict[str, Any]]:
+        return dict(getattr(self, "_mock_lead_field_meta", {}) or {})
+
+    async def add_lead(self, fields: dict[str, Any]) -> int:
+        self._next_lead_id = getattr(self, "_next_lead_id", 600000) + 1
+        lead_id = self._next_lead_id
+        self._mock_leads[lead_id] = {"ID": lead_id, **{k: v for k, v in fields.items() if v not in (None, "")}}
+        return lead_id
+
+    async def find_lead_ids_by_field(self, code: str, value: str) -> list[int]:
+        return [int(i) for i, lead in self._mock_leads.items() if str(lead.get(code) or "") == str(value)]
+
+    async def lead_file_payloads(self, lead: dict[str, Any]) -> dict[str, Any]:
+        return {}
+
+    async def list_timeline_comments(self, *, entity_type: str, entity_id: int) -> list[dict[str, Any]]:
+        return [dict(c) for c in self._mock_comments.get((entity_type.upper(), int(entity_id)), [])]
+
+    async def download_timeline_file(self, file_meta: dict[str, Any]) -> tuple[str, bytes] | None:
+        name = str(file_meta.get("name") or "file")
+        return name, b"mock"
+
     # ── AM card of a returning student ───────────────────────────────────────
     async def list_deals_in_category(
         self, *, category_id: str, contact_id: int
@@ -4855,6 +4878,106 @@ class RealBitrixClient:
                 str(result)[:300],
             )
         return success
+
+    # ── cross-sell leads ─────────────────────────────────────────────────────
+    async def get_lead_field_meta(self) -> dict[str, dict[str, Any]]:
+        """crm.lead.fields, kept for an hour per process."""
+        import time as _time
+
+        cached = _ENUM_CACHE.get("lead.meta")
+        if cached and _time.monotonic() - cached[0] < 3600:
+            return cached[1]  # type: ignore[return-value]
+        meta = await self._call("crm.lead.fields", {})
+        _ENUM_CACHE["lead.meta"] = (_time.monotonic(), meta)  # type: ignore[assignment]
+        return meta
+
+    async def add_lead(self, fields: dict[str, Any]) -> int:
+        result = await self._call(
+            "crm.lead.add",
+            {
+                "fields": {k: v for k, v in fields.items() if v not in (None, "")},
+                "params": {"REGISTER_SONET_EVENT": "N"},
+            },
+        )
+        return int(self._scalar(result))
+
+    async def find_lead_ids_by_field(self, code: str, value: str) -> list[int]:
+        result = await self._call("crm.lead.list", {"filter": {code: value}, "select": ["ID"]})
+        rows = self._scalar(result)
+        if isinstance(rows, dict):
+            rows = rows.get("result") or []
+        return [int(r["ID"]) for r in rows or [] if isinstance(r, dict) and r.get("ID")]
+
+    async def lead_file_payloads(self, lead: dict[str, Any]) -> dict[str, Any]:
+        """Every file field of the lead, downloaded and ready to put on another lead."""
+        import base64
+
+        meta = await self.get_lead_field_meta()
+        out: dict[str, Any] = {}
+        for code, spec in (meta or {}).items():
+            if not isinstance(spec, dict) or spec.get("type") != "file":
+                continue
+            raw = lead.get(code)
+            if _is_blank(raw):
+                continue
+            payloads = []
+            for entry in self._iter_crm_file_entries(raw):
+                downloaded = await self._download_bitrix_file_bytes(entry)
+                if downloaded:
+                    name, content = downloaded
+                    payloads.append({"fileData": [name, base64.b64encode(content).decode("ascii")]})
+            if payloads:
+                out[code] = payloads if spec.get("isMultiple") else payloads[0]
+        return out
+
+    async def list_timeline_comments(self, *, entity_type: str, entity_id: int) -> list[dict[str, Any]]:
+        """Every comment on a CRM item's timeline, oldest first (up to 500)."""
+        out: list[dict[str, Any]] = []
+        start = 0
+        while len(out) < 500:
+            payload = await self._call(
+                "crm.timeline.comment.list",
+                {
+                    "filter": {"ENTITY_ID": int(entity_id), "ENTITY_TYPE": entity_type.lower()},
+                    "select": ["ID", "CREATED", "AUTHOR_ID", "COMMENT", "FILES"],
+                    "order": {"ID": "ASC"},
+                    "start": start,
+                },
+            )
+            rows = self._scalar(payload)
+            if isinstance(rows, dict):
+                rows = rows.get("result") or []
+            rows = [r for r in rows or [] if isinstance(r, dict)]
+            out.extend(rows)
+            if len(rows) < 50:
+                break
+            start += 50
+        return out
+
+    async def download_timeline_file(self, file_meta: dict[str, Any]) -> tuple[str, bytes] | None:
+        """A file attached to a timeline comment (a Disk attachment)."""
+        from app.integrations.http_pool import shared_client
+
+        name = str(file_meta.get("name") or file_meta.get("NAME") or "file")
+        attached = file_meta.get("id") or file_meta.get("ID")
+        url = None
+        if attached:
+            try:
+                obj = await self._call("disk.attachedObject.get", {"id": int(attached)})
+                url = obj.get("DOWNLOAD_URL") if isinstance(obj, dict) else None
+            except Exception:
+                url = None
+        url = url or file_meta.get("urlDownload") or file_meta.get("DOWNLOAD_URL")
+        if not url:
+            return None
+        try:
+            response = await shared_client().get(str(url), timeout=60.0, follow_redirects=True)
+        except Exception:
+            logger.warning("Timeline file %s could not be downloaded", name)
+            return None
+        if response.status_code != 200 or not response.content:
+            return None
+        return name, response.content
 
     # ── AM card of a returning student ───────────────────────────────────────
     async def list_deals_in_category(
