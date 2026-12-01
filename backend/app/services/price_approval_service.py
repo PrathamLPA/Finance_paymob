@@ -86,6 +86,32 @@ def _lines_payload(lines: list[ProductLine]) -> dict[str, Any]:
     }
 
 
+def _lines_signature(lines: list[dict[str, Any]]) -> tuple:
+    def money(value: Any) -> str:
+        try:
+            return f"{Decimal(str(value)):.2f}"
+        except Exception:
+            return str(value)
+
+    return tuple(
+        sorted(
+            (
+                int(line.get("product_id") or 0),
+                money(line.get("quantity")),
+                money(line.get("selling_price")),
+                money(line.get("tax_rate")),
+            )
+            for line in lines
+        )
+    )
+
+
+def _policy_signature(policy: dict[str, Any] | None) -> str:
+    import json
+
+    return json.dumps(policy or None, sort_keys=True, default=str)
+
+
 class PriceApprovalService:
     def __init__(self, db: Session, settings: Settings | None = None):
         self.db = db
@@ -112,6 +138,42 @@ class PriceApprovalService:
             )
             .order_by(PriceApproval.created_at.desc())
         )
+
+    def find_approved_match(
+        self,
+        workflow: CustomerWorkflow,
+        gate: PriceGateResult,
+        installment_policy: dict[str, Any] | None = None,
+    ) -> PriceApproval | None:
+        """An approval the manager already gave for exactly this order.
+
+        Regenerating a link (e.g. after the agent changed Payment Mode) must not ask the
+        manager again for the same courses at the same price. Any change to a product,
+        quantity, price, tax, the total or the instalment terms needs a new approval.
+        """
+        wanted = (
+            f"{gate.total_payable:.2f}",
+            _lines_signature(_lines_payload(gate.lines)["lines"]),
+            _policy_signature(installment_policy),
+        )
+        approved = self.db.scalars(
+            select(PriceApproval)
+            .where(
+                PriceApproval.bitrix_lead_id == workflow.bitrix_lead_id,
+                PriceApproval.status == STATUS_APPROVED,
+            )
+            .order_by(PriceApproval.created_at.desc())
+        ).all()
+        for approval in approved:
+            payload = approval.lines_payload or {}
+            got = (
+                approval.total_payable,
+                _lines_signature(payload.get("lines") or []),
+                _policy_signature(payload.get("installment_policy")),
+            )
+            if got == wanted:
+                return approval
+        return None
 
     def to_public_dict(self, approval: PriceApproval) -> dict[str, Any]:
         now = datetime.now(timezone.utc)

@@ -799,13 +799,25 @@ class WorkflowOrchestrator:
                 self.settings,
                 payable_total=gate.total_payable or Decimal(workflow.total_amount or 0),
             )
+            policy_payload = (
+                installment_policy_payload(policy) if policy.needs_approval else None
+            )
+            already = self.approval_service.find_approved_match(
+                workflow, gate, policy_payload
+            )
+            if already is not None:
+                logger.info(
+                    "OK payment-stage checks | lead_id=%s reuse approval_id=%s "
+                    "(same courses and price already approved) next=send_payment_link",
+                    lead_id,
+                    already.id,
+                )
+                return
             approval = await self.approval_service.request_manager_approval(
                 workflow,
                 gate,
                 lead=lead,
-                installment_policy=(
-                    installment_policy_payload(policy) if policy.needs_approval else None
-                ),
+                installment_policy=policy_payload,
             )
             approval_url = self.approval_service.build_approval_url(approval.token)
             logger.warning(
