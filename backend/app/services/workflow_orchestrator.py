@@ -2566,6 +2566,16 @@ class WorkflowOrchestrator:
                     workflow.bitrix_lead_id,
                 )
 
+        # A returning student's AM card: note the new purchase (Settings switches).
+        if first_payment and not skip_deals and not dev_simulate and not cp.done("am_note"):
+            from app.services.am_updates import AmPurchaseUpdates
+
+            outcome = await AmPurchaseUpdates(
+                self.db, self.settings, self.bitrix
+            ).record_purchase(workflow)
+            if outcome.get("status") != "failed":
+                cp.mark("am_note")
+
     async def _course_cards_step(self, workflow: CustomerWorkflow) -> str:
         """With the Settings option on and 2+ courses on the lead: make one Sales and one
         Ops card per course plus the money cards, then move the lead to Deal Won.

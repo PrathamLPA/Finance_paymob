@@ -43,6 +43,9 @@ has its admission details, the app makes the cards itself:
    - On the **lead** robots (Deal Won / conversion): *Cards made by Finance app* **is empty**.
    - On the **Sales pipeline** robots that copy into General, Finance, Balance Due, B2C
      Operations and Current Revenue: *Finance app card key* **is empty**.
+   - **Not** on the robot that copies into **Account Management**. It must keep running:
+     that is how a student gets an AM card, and bitrix-cleanup strips the copies and merges
+     them into one card per student.
 
    Leads without the marker behave exactly as today.
 4. **Staff app:** Settings → **One card per course** → switch on. The switch stays

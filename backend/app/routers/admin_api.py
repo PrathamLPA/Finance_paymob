@@ -656,3 +656,32 @@ def put_course_cards(
         return CourseCardBuilder(db).set_on(body.enabled, admin.id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class AmUpdatesBody(BaseModel):
+    timeline_note: bool | None = None
+    todo: bool | None = None
+
+
+@router.get("/am-updates")
+def get_am_updates(
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """Repeat purchases on a returning student's AM card: which updates are on."""
+    from app.services.am_updates import AmPurchaseUpdates
+
+    return AmPurchaseUpdates(db).switches()
+
+
+@router.put("/am-updates")
+def put_am_updates(
+    body: AmUpdatesBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services.am_updates import AmPurchaseUpdates
+
+    return AmPurchaseUpdates(db).set_switches(
+        timeline_note=body.timeline_note, todo=body.todo, staff_id=admin.id
+    )

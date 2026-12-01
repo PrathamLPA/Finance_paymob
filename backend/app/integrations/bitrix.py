@@ -2242,6 +2242,29 @@ class MockBitrixClient:
         logger.info("[MockBitrix] Mail '%s' to %s from %s", subject, to_email, sender)
         return True
 
+    # ── AM card of a returning student ───────────────────────────────────────
+    async def list_deals_in_category(
+        self, *, category_id: str, contact_id: int
+    ) -> list[dict[str, Any]]:
+        return [
+            dict(d)
+            for d in self._mock_deals.values()
+            if str(d.get("CATEGORY_ID")) == str(category_id)
+            and str(d.get("CONTACT_ID")) == str(contact_id)
+        ]
+
+    async def add_timeline_note(self, deal_id: int, *, title: str, text: str) -> None:
+        notes = getattr(self, "_mock_timeline_notes", [])
+        notes.append({"deal_id": int(deal_id), "title": title, "text": text})
+        self._mock_timeline_notes = notes
+
+    async def add_deal_todo(
+        self, deal_id: int, *, title: str, description: str, responsible_id: Any, deadline: str
+    ) -> None:
+        todos = getattr(self, "_mock_todos", [])
+        todos.append({"deal_id": int(deal_id), "title": title, "responsible_id": responsible_id})
+        self._mock_todos = todos
+
     # ── cards made by the app (one per course) ───────────────────────────────
     async def add_deal(self, fields: dict[str, Any]) -> int:
         self._next_card_id = getattr(self, "_next_card_id", 700000) + 1
@@ -4832,6 +4855,50 @@ class RealBitrixClient:
                 str(result)[:300],
             )
         return success
+
+    # ── AM card of a returning student ───────────────────────────────────────
+    async def list_deals_in_category(
+        self, *, category_id: str, contact_id: int
+    ) -> list[dict[str, Any]]:
+        result = await self._call(
+            "crm.deal.list",
+            {
+                "filter": {"CATEGORY_ID": category_id, "CONTACT_ID": contact_id},
+                "select": ["ID", "TITLE", "ASSIGNED_BY_ID", "DATE_CREATE", "CONTACT_ID"],
+            },
+        )
+        rows = self._scalar(result)
+        if isinstance(rows, dict):
+            rows = rows.get("result") or []
+        return [r for r in rows or [] if isinstance(r, dict)]
+
+    async def add_timeline_note(self, deal_id: int, *, title: str, text: str) -> None:
+        """A record on the card's timeline (not a comment, not a task)."""
+        try:
+            await self._call(
+                "crm.timeline.logmessage.add",
+                {"fields": {"entityTypeId": 2, "entityId": int(deal_id), "title": title,
+                            "text": text, "iconCode": "repeat-sale"}},
+            )
+        except BitrixApiError:
+            await self.add_timeline_comment(
+                entity_type="deal", entity_id=int(deal_id), comment=title + chr(10) + text
+            )
+
+    async def add_deal_todo(
+        self, deal_id: int, *, title: str, description: str, responsible_id: Any, deadline: str
+    ) -> None:
+        params: dict[str, Any] = {
+            "ownerTypeId": 2,
+            "ownerId": int(deal_id),
+            "deadline": deadline,
+            "title": title,
+            "description": description,
+            "pingOffsets": [0],
+        }
+        if str(responsible_id or "").isdigit():
+            params["responsibleId"] = int(responsible_id)
+        await self._call("crm.activity.todo.add", params)
 
     # ── cards made by the app (one per course) ───────────────────────────────
     async def add_deal(self, fields: dict[str, Any]) -> int:

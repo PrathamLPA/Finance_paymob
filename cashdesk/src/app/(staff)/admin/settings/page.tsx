@@ -179,6 +179,8 @@ function SettingsPage() {
 
       <CourseCardsCard />
 
+      <AmUpdatesCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Clear {live ? "production" : "test"} payment data</CardTitle>
@@ -491,6 +493,94 @@ function CourseCardsCard() {
             ))}
           </div>
         ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+type AmUpdates = { timeline_note: boolean; todo: boolean };
+
+function AmUpdatesCard() {
+  const [info, setInfo] = useState<AmUpdates | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<AmUpdates>("/api/staff/admin/am-updates")
+      .then(setInfo)
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, []);
+
+  async function save(change: Partial<AmUpdates>) {
+    setBusy(true);
+    setError("");
+    const previous = info;
+    setInfo((d) => (d ? { ...d, ...change } : d));
+    try {
+      setInfo(
+        await api<AmUpdates>("/api/staff/admin/am-updates", {
+          method: "PUT",
+          body: JSON.stringify(change),
+        })
+      );
+    } catch (err) {
+      setInfo(previous);
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows: { key: keyof AmUpdates; title: string; text: string }[] = [
+    {
+      key: "timeline_note",
+      title: "Timeline note on the AM card",
+      text: "A 'New purchase' entry with the courses, amount paid of the total, and links to the lead and its Sales cards.",
+    },
+    {
+      key: "todo",
+      title: "To-do for the account manager",
+      text: "A follow-up task, due the next day, for the AM card's owner.",
+    },
+  ];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>AM card when a student buys again</CardTitle>
+        <CardDescription>
+          After a paid sale reaches Deal Won, if the student already had an AM card, the app adds these
+          to that card. New students are skipped (their AM card is made by the sale itself).
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        {rows.map((row) => {
+          const on = Boolean(info?.[row.key]);
+          return (
+            <div key={row.key} className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-stone-900">
+                  {row.title}: {info ? (on ? "On" : "Off") : "Loading..."}
+                </p>
+                <p className="text-sm text-stone-600">{row.text}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={row.title}
+                disabled={busy || !info}
+                onClick={() => save({ [row.key]: !on })}
+                className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+                  on ? "bg-teal-800" : "bg-stone-300"
+                }`}
+              >
+                <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
+              </button>
+            </div>
+          );
+        })}
       </CardContent>
     </Card>
   );
