@@ -89,9 +89,9 @@ async def test_three_courses_become_the_parent_plus_two_cross_sell_leads(db_sess
     assert cma["UF_CRM_1771238558828"] == "40 Hours"                  # its admission details
     assert [r["productName"] for r in bitrix._mock_product_rows[("L", cma["ID"])]] == ["CMA"]
 
-    # The parent keeps its first course and its own share.
+    # The parent keeps its first course, and the WHOLE order's payment (finance is per order).
     assert [r["productName"] for r in bitrix._mock_product_rows[("L", 701)]] == ["ACCA"]
-    assert bitrix._mock_leads[701][PAID] == "3000.00"
+    assert bitrix._mock_leads[701][PAID] == "5000" and bitrix._mock_leads[701][TOTAL] == "10000|AED"
 
     # Timeline: a payment summary, then the parent's comments with their files.
     notes = bitrix._mock_comments[("LEAD", cma["ID"])]

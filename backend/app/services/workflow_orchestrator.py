@@ -2580,6 +2580,15 @@ class WorkflowOrchestrator:
             if outcome.get("status") != "failed":
                 cp.mark("am_note")
 
+        # A split order: once the parent is triggered, the robots make its one Finance,
+        # Balance Due, Current Revenue and General card; complete them for the whole order.
+        split_lead = getattr(self, "_split_lead", None)
+        if split_lead and cp.done("trigger"):
+            from app.services.order_cards import schedule_completion
+
+            schedule_completion(split_lead)
+            self._split_lead = None
+
     async def _crosssell_step(self, workflow: CustomerWorkflow, *, fire_trigger: bool) -> str:
         """With the Settings switch on and 2+ courses: the lead keeps its first course and
         every other course becomes a Cross-sell lead. Returns "split", "failed" or another
@@ -2595,6 +2604,8 @@ class WorkflowOrchestrator:
             self._problem("The cross-sell leads were not all made or triggered")
             logger.exception("Cross-sell split failed | lead=%s", workflow.bitrix_lead_id)
             return "failed"
+        if result.get("status") == "split":
+            self._split_lead = int(workflow.bitrix_lead_id)
         return str(result.get("status"))
 
     async def _course_cards_step(self, workflow: CustomerWorkflow) -> str:

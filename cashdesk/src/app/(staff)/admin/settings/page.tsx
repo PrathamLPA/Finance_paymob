@@ -179,8 +179,6 @@ function SettingsPage() {
 
       <CrossSellCard />
 
-      <CourseCardsCard />
-
       <AmUpdatesCard />
 
       <Card>
@@ -386,6 +384,8 @@ const CARD_LABELS: Record<string, string> = {
   am: "AM card",
 };
 
+// Retired: split orders use the cross-sell split + the robots (see COURSE_CARDS_SETUP.md).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function CourseCardsCard() {
   const [info, setInfo] = useState<CourseCards | null>(null);
   const [busy, setBusy] = useState(false);

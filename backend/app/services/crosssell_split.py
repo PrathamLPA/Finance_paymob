@@ -14,8 +14,10 @@ details), and the switch in Settings is on:
   * each cross-sell lead goes through the same Bitrix trigger as the parent, so the robots
     make its cards exactly as they do for any paid lead.
 
-The parent's own payment fields are set to its share too, so the leads add up to the
-order. Every new lead carries its split key; a retry finds it instead of making another.
+The parent keeps the whole order's payment fields: Finance, Balance Due, Current Revenue
+and the instalment webhooks run per order, from the parent's Sales card (the robots skip
+the cross-sell Sales cards for those). Every new lead carries its split key; a retry
+finds it instead of making another.
 """
 
 from __future__ import annotations
@@ -242,18 +244,14 @@ class CrossSellSplit:
                 self.db.commit()
             made.append({"course": item.course_name, "lead_id": int(item.child_lead_id)})
 
-        # The parent keeps its first course only, and its share of the payment.
+        # The parent keeps its first course only. Its payment fields stay the WHOLE
+        # order's: finance runs per order (one Finance, Balance Due and Current Revenue
+        # card, and the instalment webhooks), all driven by the parent's Sales card.
         if already is None:
             await self.bitrix.set_lead_product_rows(
                 lead_id,
                 [dict(p, quantity=int(bundles[0].get("quantity") or 1)) for p in bundles[0]["products"]],
             )
-            parent_fields = {
-                code: scale_money(parent[code], share(parent_amount))
-                for code in money_codes if not _blank(parent.get(code))
-            }
-            if parent_fields:
-                await self.bitrix.update_lead_fields(lead_id, parent_fields)
             links = ", ".join(f"lead {m['lead_id']} ({m['course']})" for m in made)
             await self.bitrix.add_timeline_comment(
                 entity_type="lead", entity_id=lead_id,

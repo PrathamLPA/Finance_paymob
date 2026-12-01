@@ -2242,6 +2242,18 @@ class MockBitrixClient:
         logger.info("[MockBitrix] Mail '%s' to %s from %s", subject, to_email, sender)
         return True
 
+    # ── order cards (Finance, Balance Due, ... of a split order) ──────────────
+    async def find_deals(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        """Deals whose fields equal every value in `filters`, oldest first."""
+        out = [
+            dict(d) for d in self._mock_deals.values()
+            if all(str(d.get(k)) == str(v) for k, v in filters.items())
+        ]
+        return sorted(out, key=lambda d: int(d["ID"]))
+
+    async def update_deal_fields(self, deal_id: int, fields: dict[str, Any]) -> None:
+        self._mock_deals.setdefault(int(deal_id), {"ID": int(deal_id)}).update(fields)
+
     # ── cross-sell leads ─────────────────────────────────────────────────────
     async def get_lead_field_meta(self) -> dict[str, dict[str, Any]]:
         return dict(getattr(self, "_mock_lead_field_meta", {}) or {})
@@ -4878,6 +4890,23 @@ class RealBitrixClient:
                 str(result)[:300],
             )
         return success
+
+    # ── order cards (Finance, Balance Due, ... of a split order) ──────────────
+    async def find_deals(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        """Deals whose fields equal every value in `filters` (all fields), oldest first."""
+        result = await self._call(
+            "crm.deal.list",
+            {"filter": filters, "select": ["*", "UF_*"], "order": {"ID": "ASC"}},
+        )
+        rows = self._scalar(result)
+        if isinstance(rows, dict):
+            rows = rows.get("result") or []
+        return [r for r in rows or [] if isinstance(r, dict)]
+
+    async def update_deal_fields(self, deal_id: int, fields: dict[str, Any]) -> None:
+        clean = {k: v for k, v in fields.items() if k}
+        if clean:
+            await self._call("crm.deal.update", {"id": int(deal_id), "fields": clean})
 
     # ── cross-sell leads ─────────────────────────────────────────────────────
     async def get_lead_field_meta(self) -> dict[str, dict[str, Any]]:

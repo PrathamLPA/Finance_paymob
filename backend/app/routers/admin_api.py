@@ -718,3 +718,22 @@ def put_crosssell(
         return CrossSellSplit(db).set_on(body.enabled, admin.id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/crosssell/{lead_id}/complete")
+async def complete_crosssell_order(
+    lead_id: int,
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """Fill the split order's Finance / Balance Due / Current Revenue / General cards now."""
+    from app.models.customer_workflow import CustomerWorkflow
+    from app.services.order_cards import NotReady, OrderCards
+
+    workflow = db.scalar(select(CustomerWorkflow).where(CustomerWorkflow.bitrix_lead_id == lead_id))
+    if workflow is None:
+        raise HTTPException(status_code=404, detail="No payment record for this lead")
+    try:
+        return await OrderCards(db).complete(workflow, final=True)
+    except NotReady as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

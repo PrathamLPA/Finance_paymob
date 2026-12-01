@@ -1,5 +1,11 @@
 # One card per course (leads with 2+ courses)
 
+> **Retired (1 Dec 2026).** Finance in this portal runs per order on the Sales card's
+> stages (instalment robots and revenue/balance webhooks), so one Sales card per course
+> made by the app would count revenue three times or not at all. Multi-course orders use
+> the **cross-sell split** below instead. The switch is no longer shown in Settings.
+
+
 ## What it does
 
 Today Bitrix robots make **one** set of cards when a lead is won, whatever the number of
@@ -99,3 +105,36 @@ reaches Deal Won (every course has its admission details):
   keep the first payment's share.
 - **Emails, calls and other activities** stay on the parent. Only timeline comments and
   their files are copied.
+
+## How a split order ends up (final design, 1 Dec 2026)
+
+| Card | How many | Made by |
+|---|---|---|
+| Leads | 1 parent (first course) + 1 "Cross-sell - ..." per other course | our app |
+| Sales | 1 per lead (= per course) | robots |
+| B2C Ops | 1 per course, with that course's admission details | robots |
+| AM | 1 per student | robots + bitrix-cleanup |
+| Finance, Balance Due, Current Revenue, General | **1 per order** | robots (parent's Sales only) + our app completes them |
+
+- **Parent lead.** It keeps the **whole order's** payment fields. Finance, dues and
+  instalments are per order and are driven by the parent's Sales card. Each cross-sell lead
+  carries its course's share.
+- **Robot conditions** (added 1 Dec 2026). The robots skip the cross-sell Sales cards
+  through the condition *Name doesn't include "Cross-sell -"* on:
+  - Sales pipeline, Deal Closed: Copy deal → Finance, Copy to Balance Due Pipeline, Copy to
+    Current Revenue Pipeline, Copy deal → Old Leads;
+  - Finance pipeline, 2nd payment collection: the instalment outbound webhook.
+
+  The B2C Operations and Account Management copies are not conditioned.
+- **Completing the order's cards.** After the parent is triggered, the app waits for the
+  robots (up to about 6 minutes) and then fills the order's Finance, Balance Due, Current
+  Revenue and General cards:
+  - every course as a product row, and the order total;
+  - the payment summary (not on Current Revenue, which records one payment);
+  - fields that reached the Sales card late;
+  - a note on Finance listing every course with its lead and Sales card.
+
+  To re-run it by hand: `POST /api/staff/admin/crosssell/<lead id>/complete`.
+- **Later instalments.** Finance, Balance Due, General and the parent's Sales card get the
+  whole order. Each cross-sell Sales card gets its course's share. Current Revenue cards are
+  left to the robots.

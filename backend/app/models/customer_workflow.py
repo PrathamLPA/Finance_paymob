@@ -108,9 +108,10 @@ class CustomerWorkflow(Base):
                 except (TypeError, ValueError):
                     continue
         candidates.append(self.b2c_deal_id)
-        # Every card the app made (not the AM card: bitrix-cleanup keeps it clean).
+        # Every card of the order, except the AM card (bitrix-cleanup keeps it clean) and
+        # Current Revenue cards (each records one payment; the robots make one per instalment).
         for card in self.cards or []:
-            if card.kind != "am":
+            if card.kind not in ("am", "current_revenue"):
                 candidates.append(card.bitrix_deal_id)
         for raw in candidates:
             if not raw:
@@ -128,7 +129,12 @@ class CustomerWorkflow(Base):
     def deal_share(self, deal_id: int) -> Decimal:
         """Part of the order a card stands for: a course's Sales or Ops card shows its own
         share (course price / all course prices); every other card shows the whole order."""
-        per_course = [c for c in self.cards or [] if c.kind == "sales" and c.amount is not None]
+        # "sales_main" is the Sales card of a split order's parent lead: it carries the
+        # whole order (it drives Finance and the instalment webhooks) but counts as one
+        # course when the shares are worked out.
+        per_course = [
+            c for c in self.cards or [] if c.kind in ("sales", "sales_main") and c.amount is not None
+        ]
         total = sum((Decimal(c.amount) for c in per_course), Decimal("0"))
         for card in self.cards or []:
             if card.bitrix_deal_id == int(deal_id) and card.kind in ("sales", "ops"):

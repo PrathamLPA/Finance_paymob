@@ -248,6 +248,8 @@ async def test_later_payments_give_every_card_its_own_share(db_session, cards_re
     assert by_kind["salesACCA"][paid_field] == "5200.00"   # 8000 x 65%
     assert by_kind["salesCMA"][paid_field] == "2800.00"    # 8000 x 35%
     assert by_kind["opsCMA"][paid_field] == "2800.00"
-    for kind in ("finance", "balance_due", "current_revenue", "general"):
+    for kind in ("finance", "balance_due", "general"):
         assert by_kind[kind][paid_field] == "8000.00"
+    # A Current Revenue card records one payment; later payments leave it as it is.
+    assert by_kind["current_revenue"].get(paid_field) != "8000.00"
     assert paid_field not in by_kind["am"]                  # the AM card is left clean

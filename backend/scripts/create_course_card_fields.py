@@ -2,6 +2,10 @@
 
     python scripts/create_course_card_fields.py            # shows what it would do
     python scripts/create_course_card_fields.py --create   # creates them
+    python scripts/create_course_card_fields.py --create --only LP_CARD_KEY,LP_CARDS_BY_APP
+
+The fields are made hidden: not in list columns, not in the filter, not editable in the
+list. The robots can still use them in their conditions.
 
   * Deal field "Finance app card key" (UF_CRM_LP_CARD_KEY): the app writes a key like
     LP-606210-sales-1 on every card it makes. It finds a card again after a restart, and
@@ -53,7 +57,12 @@ def main() -> None:
     if BASE == "/":
         raise SystemExit("BITRIX24_WEBHOOK_URL is not set")
     create = "--create" in sys.argv
+    only: set[str] = set()
+    if "--only" in sys.argv:
+        only = {n.strip() for n in sys.argv[sys.argv.index("--only") + 1].split(",") if n.strip()}
     for prefix, name, label, help_text in FIELDS:
+        if only and name not in only:
+            continue
         code = f"UF_CRM_{name}"
         existing = call(f"{prefix}.list", {"filter": {"FIELD_NAME": code}}).get("result") or []
         if existing:
@@ -70,8 +79,11 @@ def main() -> None:
                     "USER_TYPE_ID": "string",
                     "XML_ID": f"LP_{name}",
                     "MANDATORY": "N",
-                    "SHOW_FILTER": "Y",
+                    # Hidden: the app and the robots use it, people do not need to see it.
+                    "SHOW_FILTER": "N",
+                    "SHOW_IN_LIST": "N",
                     "EDIT_IN_LIST": "N",
+                    "IS_SEARCHABLE": "N",
                     "EDIT_FORM_LABEL": {"en": label},
                     "LIST_COLUMN_LABEL": {"en": label},
                     "LIST_FILTER_LABEL": {"en": label},
