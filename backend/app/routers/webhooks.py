@@ -596,6 +596,7 @@ async def bitrix24_webhook(
         # Re-announce only when the lead truly re-enters this stage (not on every edit/comment).
         previous_stage = workflow.bitrix_lead_stage_id or ""
         entered_stage = previous_stage != stage_id
+        await orchestrator.warn_before_payment_if_split_would_fail(workflow, lead)
         active_session = orchestrator.session_service.get_active_session_for_workflow(workflow)
         if active_session and await _payment_mode_switched(
             orchestrator, db, workflow, active_session, lead, lead_id

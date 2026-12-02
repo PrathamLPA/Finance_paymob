@@ -180,6 +180,8 @@ class CrossSellSplit:
         lead_enums = await self.bitrix.get_entity_enum_ids("lead")
         money_codes = [c for c in payment_field_codes(self.settings) if c]
         base = self._copyable(parent, meta)
+        who, missing_identity = await self.identity(workflow, parent)
+        base.update(who)
         try:
             files = await self.bitrix.lead_file_payloads(parent)
         except Exception:
@@ -220,7 +222,11 @@ class CrossSellSplit:
                         "CURRENCY_ID": currency,
                         key_field: item.split_key,
                     })
-                    item.child_lead_id = await self.bitrix.add_lead(fields)
+                    try:
+                        item.child_lead_id = await self.bitrix.add_lead(fields)
+                    except Exception as exc:
+                        await self._explain_refusal(lead_id, item.course_name, missing_identity, exc)
+                        raise
                 self.db.commit()
                 await self.bitrix.set_lead_product_rows(int(item.child_lead_id), list(item.rows))
                 # Its course already has details: copy them so nobody is asked again.
@@ -277,6 +283,69 @@ class CrossSellSplit:
         logger.info("Cross-sell split | lead=%s new leads=%s", lead_id, made)
         return {"status": "split", "leads": made}
 
+    async def identity(
+        self, workflow: CustomerWorkflow, parent: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Name, phone and email for a new lead, and what is still missing.
+
+        Many leads keep these only on the contact card, so the lead's own fields are
+        empty. Bitrix will not make a lead without them, so take them from the lead, then
+        the contact card, then what the customer gave the app.
+        """
+        contact: dict[str, Any] = {}
+        contact_id = parent.get("CONTACT_ID")
+        if contact_id:
+            try:
+                contact = await self.bitrix.get_contact(int(contact_id)) or {}
+            except Exception:
+                logger.exception("Cross-sell: contact %s not read | lead=%s", contact_id, parent.get("ID"))
+
+        def multi(code: str, fallback: str | None) -> list[dict[str, str]]:
+            for source in (parent, contact):
+                rows = [
+                    {"VALUE": v.get("VALUE"), "VALUE_TYPE": v.get("VALUE_TYPE") or "WORK"}
+                    for v in (source.get(code) or []) if isinstance(v, dict) and v.get("VALUE")
+                ]
+                if rows:
+                    return rows
+            return [{"VALUE": fallback, "VALUE_TYPE": "WORK"}] if fallback else []
+
+        out: dict[str, Any] = {}
+        phone = multi("PHONE", workflow.customer_phone)
+        email = multi("EMAIL", workflow.customer_email)
+        if phone:
+            out["PHONE"] = phone
+        if email:
+            out["EMAIL"] = email
+        for code in ("NAME", "LAST_NAME", "COMPANY_TITLE"):
+            value = parent.get(code) or contact.get(code)
+            if not value and code == "NAME":
+                value = workflow.customer_name
+            if value:
+                out[code] = value
+        missing: list[str] = []
+        if not phone:
+            missing.append("phone number")
+        if not email:
+            missing.append("email")
+        if not (out.get("NAME") or out.get("LAST_NAME") or out.get("COMPANY_TITLE")):
+            missing.append("name")
+        return out, missing
+
+    async def preflight(self, workflow: CustomerWorkflow, lead: dict[str, Any] | None = None) -> list[str]:
+        """Before payment: what a split of this lead would be missing (empty when fine)."""
+        from app.integrations.bitrix import group_course_product_bundles
+
+        if not self.active():
+            return []
+        lead = lead or await self.bitrix.get_lead(int(workflow.bitrix_lead_id))
+        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=int(workflow.bitrix_lead_id))
+        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
+        if len(group_course_product_bundles(rows)) < 2:
+            return []
+        _, missing = await self.identity(workflow, lead)
+        return missing
+
     def _copyable(self, parent: dict[str, Any], meta: dict[str, dict[str, Any]]) -> dict[str, Any]:
         """Every field of the parent that a new lead can take (files are added separately)."""
         own_markers = {
@@ -300,6 +369,29 @@ class CrossSellSplit:
                     continue
             out[code] = value
         return out
+
+    async def _explain_refusal(
+        self, lead_id: int, course: str, missing: list[str], exc: Exception
+    ) -> None:
+        """Say on the lead why a cross-sell lead could not be made, so someone can fix it."""
+        reason = str(exc)
+        if "error_description" in reason:
+            reason = reason.split('"error_description":', 1)[-1].strip(' "}{')
+        todo = (
+            f"Add the {' and '.join(missing)} to the contact card (or the lead). "
+            if missing else ""
+        )
+        try:
+            await self.bitrix.add_timeline_comment(
+                entity_type="lead", entity_id=lead_id,
+                comment=(
+                    f"Cross-sell lead for {course} could not be made: {reason[:300]}\n"
+                    f"{todo}The app tries again by itself, or press Create & send invoice "
+                    f"in Finance once it is fixed."
+                ),
+            )
+        except Exception:
+            logger.exception("Cross-sell: refusal note not posted | lead=%s", lead_id)
 
     async def _copy_timeline(
         self,

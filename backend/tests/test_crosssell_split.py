@@ -165,3 +165,71 @@ async def test_a_trigger_failure_stops_before_deal_won_and_retries(db_session, s
     result = await CrossSellSplit(db_session).split(workflow, fire_trigger=True)
     assert result["status"] == "split"
     assert len([l for l in bitrix._mock_leads.values() if str(l.get(KEY, "")).startswith("LP-705-")]) == 2
+
+
+def _contact_only_lead(lead_id, *, contact_phone=True):
+    """The way real leads look: phone, email and name live on the contact card only."""
+    bitrix = _lead(lead_id)
+    lead = bitrix._mock_leads[lead_id]
+    for code in ("PHONE", "EMAIL", "NAME", "LAST_NAME", "COMPANY_TITLE"):
+        lead.pop(code, None)
+    lead["CONTACT_ID"] = "385"
+    bitrix._mock_contacts[385] = {
+        "ID": "385", "NAME": "Sabith", "LAST_NAME": None,
+        "PHONE": [{"ID": "1", "VALUE": "+97124214", "VALUE_TYPE": "WORK"}] if contact_phone else [],
+        "EMAIL": [{"ID": "2", "VALUE": "sabith@example.com", "VALUE_TYPE": "WORK"}],
+    }
+    return bitrix
+
+
+async def test_new_leads_take_phone_email_and_name_from_the_contact_card(db_session, split_ready):
+    bitrix = _contact_only_lead(710)
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 710), fire_trigger=False)
+    assert result["status"] == "split"
+    child = bitrix._mock_leads[result["leads"][0]["lead_id"]]
+    assert child["PHONE"][0]["VALUE"] == "+97124214"
+    assert child["EMAIL"][0]["VALUE"] == "sabith@example.com"
+    assert child["NAME"] == "Sabith"
+
+
+async def test_phone_falls_back_to_what_the_customer_gave_the_app(db_session, split_ready):
+    bitrix = _contact_only_lead(711, contact_phone=False)
+    workflow = _workflow(db_session, 711)
+    workflow.customer_phone = "+971555000111"
+    db_session.commit()
+    result = await CrossSellSplit(db_session).split(workflow, fire_trigger=False)
+    child = bitrix._mock_leads[result["leads"][0]["lead_id"]]
+    assert child["PHONE"][0]["VALUE"] == "+971555000111"
+
+
+async def test_missing_details_are_reported_before_payment_once(db_session, split_ready):
+    bitrix = _contact_only_lead(712, contact_phone=False)
+    bitrix._mock_contacts[385]["EMAIL"] = []
+    workflow = _workflow(db_session, 712)
+    workflow.customer_email = None
+    db_session.commit()
+    assert await CrossSellSplit(db_session).preflight(workflow) == ["phone number", "email"]
+
+    orchestrator = WorkflowOrchestrator(db_session)
+    assert await orchestrator.warn_before_payment_if_split_would_fail(workflow) == ["phone number", "email"]
+    await orchestrator.warn_before_payment_if_split_would_fail(workflow)
+    notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 712)] if "split into" in c["COMMENT"]]
+    assert len(notes) == 1 and "phone number and no email" in notes[0]
+
+
+async def test_nothing_to_report_when_the_contact_has_everything(db_session, split_ready):
+    _contact_only_lead(713)
+    assert await CrossSellSplit(db_session).preflight(_workflow(db_session, 713)) == []
+
+
+async def test_a_refused_lead_is_explained_on_the_parent(db_session, split_ready, monkeypatch):
+    bitrix = _contact_only_lead(714)
+
+    async def refuse(fields):
+        raise RuntimeError('crm.lead.add failed: {"error_description":"The field Phone is required"}')
+
+    monkeypatch.setattr(bitrix, "add_lead", refuse)
+    with pytest.raises(RuntimeError):
+        await CrossSellSplit(db_session).split(_workflow(db_session, 714), fire_trigger=False)
+    notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 714)]]
+    assert any("could not be made" in n and "Phone is required" in n for n in notes)

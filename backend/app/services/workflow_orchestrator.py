@@ -2601,6 +2601,48 @@ class WorkflowOrchestrator:
             schedule_completion(split_lead)
             self._split_lead = None
 
+    async def warn_before_payment_if_split_would_fail(
+        self, workflow: CustomerWorkflow, lead: dict | None = None
+    ) -> list[str]:
+        """On Generate Payment Link: tell the agent, on the lead, what the cross-sell split
+        will be missing (phone, email, name), so it is fixed before the customer pays.
+
+        Best effort: it never blocks the payment link. The same note is not posted twice.
+        """
+        from app.models.app_setting import AppSetting
+        from app.services.crosssell_split import CrossSellSplit
+
+        lead_id = int(workflow.bitrix_lead_id)
+        key = f"crosssell_preflight:{lead_id}"
+        try:
+            splitter = CrossSellSplit(self.db, self.settings, self.bitrix)
+            missing = await splitter.preflight(workflow, lead)
+            row = self.db.get(AppSetting, key)
+            digest = hashlib.sha256(",".join(missing).encode("utf-8")).hexdigest() if missing else ""
+            if (row.value if row else "") == digest:
+                return missing
+            if missing:
+                await self.bitrix.add_timeline_comment(
+                    entity_type="LEAD",
+                    entity_id=lead_id,
+                    comment=(
+                        "This lead has more than one course, so after payment it is split into "
+                        "one lead per course. The contact card and the lead have no "
+                        f"{' and no '.join(missing)}. Add it before the customer pays, "
+                        "or the other courses' leads cannot be made."
+                    ),
+                )
+            if row is None:
+                row = AppSetting(key=key, value=digest)
+                self.db.add(row)
+            else:
+                row.value = digest
+            self.db.commit()
+            return missing
+        except Exception:
+            logger.exception("Cross-sell pre-payment check failed | lead=%s", lead_id)
+            return []
+
     async def _crosssell_step(self, workflow: CustomerWorkflow, *, fire_trigger: bool) -> str:
         """With the Settings switch on and 2+ courses: the lead keeps its first course and
         every other course becomes a Cross-sell lead. Returns "split", "failed" or another
