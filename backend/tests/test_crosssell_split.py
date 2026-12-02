@@ -247,3 +247,39 @@ def test_a_cross_sell_copy_never_gets_a_payment_link(client, db_session, split_r
     assert response["reason"] == "cross_sell_lead"
     from app.models.payment_session import PaymentSession
     assert db_session.scalars(select(PaymentSession)).all() == []
+
+
+async def test_a_retry_after_a_failed_first_attempt_still_trims_the_parent_and_shares_correctly(
+    db_session, split_ready, monkeypatch
+):
+    bitrix = _lead(740)
+    pay_mode = get_settings().bitrix_field_payment_1_mode
+    bitrix._mock_leads[740][pay_mode] = "5774"
+    bitrix._mock_lead_field_meta = {TOTAL: {"type": "money"}, pay_mode: {"type": "enumeration"}}
+    workflow = _workflow(db_session, 740)
+
+    real_add = bitrix.add_lead
+    calls = {"n": 0}
+
+    async def fail_first(fields):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("Bitrix said no")
+        return await real_add(fields)
+
+    monkeypatch.setattr(bitrix, "add_lead", fail_first)
+    with pytest.raises(RuntimeError):
+        await CrossSellSplit(db_session).split(workflow, fire_trigger=False)
+    assert db_session.scalars(select(LeadSplit)).all()  # the plan was saved by the failed run
+
+    result = await CrossSellSplit(db_session).split(workflow, fire_trigger=False)
+    assert result["status"] == "split"
+    children = {l["course"]: bitrix._mock_leads[l["lead_id"]] for l in result["leads"]}
+    # The share is out of the WHOLE order (10000): CMA 3500, Excel 500.
+    assert children["CMA"][TOTAL] == "3500.00|AED"
+    assert children["Excel"][TOTAL] == "500.00|AED"
+    # Choices are copied as they are, never multiplied.
+    assert children["CMA"][pay_mode] == "5774"
+    # The parent keeps only its first course, even though the first attempt failed.
+    kept = [r["productName"] for r in bitrix._mock_product_rows[("L", 740)]]
+    assert kept == ["ACCA"]

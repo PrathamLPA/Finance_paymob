@@ -50,6 +50,7 @@ NOT_COPIED = {
     "HAS_PHONE", "HAS_EMAIL", "HAS_IMOL", "LEAD_SUMMARY",
 }
 MULTI_FIELDS = ("PHONE", "EMAIL", "WEB", "IM")
+NOT_AMOUNT_TYPES = {"enumeration", "date", "datetime", "boolean"}
 
 
 def _blank(value: Any) -> bool:
@@ -162,15 +163,11 @@ class CrossSellSplit:
             return {"status": "single_course"}
 
         plan = self._plan(workflow, bundles)
-        if already is None:
-            first = bundles[0]
-            first_qty = int(first.get("quantity") or 1)
-            parent_amount = Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty
-        else:
-            parent_amount = sum(
-                (Decimal(str(r.get("price") or 0)) * Decimal(str(r.get("quantity") or 1)) for r in rows),
-                Decimal("0"),
-            )
+        # The parent's share is always its first course, whether or not an earlier attempt
+        # already trimmed the lead down to it.
+        first = bundles[0]
+        first_qty = int(first.get("quantity") or 1)
+        parent_amount = Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty
         order_total = parent_amount + sum((Decimal(p.amount) for p in plan), Decimal("0"))
 
         def share(amount: Decimal) -> Decimal:
@@ -208,7 +205,10 @@ class CrossSellSplit:
                     fields = dict(base)
                     fields.update(files)
                     for code in money_codes:
-                        if code in fields:
+                        # Only amounts are shared out; choices (Payment Mode, number of
+                        # instalments) and dates are copied as they are.
+                        kind = (meta.get(code) or {}).get("type")
+                        if code in fields and kind not in NOT_AMOUNT_TYPES:
                             fields[code] = scale_money(fields[code], ratio)
                     record = records.get(item.course_key)
                     if record is not None and record.values:
@@ -253,7 +253,8 @@ class CrossSellSplit:
         # The parent keeps its first course only. Its payment fields stay the WHOLE
         # order's: finance runs per order (one Finance, Balance Due and Current Revenue
         # card, and the instalment webhooks), all driven by the parent's Sales card.
-        if already is None:
+        if len(bundles) > 1:
+            # Still lists several courses (first run, or a retry after a failed attempt).
             await self.bitrix.set_lead_product_rows(
                 lead_id,
                 [dict(p, quantity=int(bundles[0].get("quantity") or 1)) for p in bundles[0]["products"]],
