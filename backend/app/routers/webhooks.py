@@ -562,6 +562,12 @@ async def bitrix24_webhook(
         lead = await _fetch_lead(orchestrator, lead_id)
         stage_id = str(lead.get("STATUS_ID") or "")
         summary = _lead_summary(lead)
+        cross_sell_key = (settings.bitrix_field_lead_crosssell_key or "").strip()
+        if cross_sell_key and lead.get(cross_sell_key):
+            # A copy made by the cross-sell split is already paid for: it must never get
+            # a payment link, whichever stage it lands in.
+            logger.info("SKIP payment link | lead_id=%s reason=cross_sell_lead", lead_id)
+            return {"status": "ignored", "reason": "cross_sell_lead", "lead_id": lead_id}
         if stage_id != settings.bitrix_lead_payment_stage_id:
             # Bitrix fires on every lead edit; only the payment stage is interesting.
             logger.debug(

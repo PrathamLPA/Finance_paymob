@@ -233,3 +233,17 @@ async def test_a_refused_lead_is_explained_on_the_parent(db_session, split_ready
         await CrossSellSplit(db_session).split(_workflow(db_session, 714), fire_trigger=False)
     notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 714)]]
     assert any("could not be made" in n and "Phone is required" in n for n in notes)
+
+
+def test_a_cross_sell_copy_never_gets_a_payment_link(client, db_session, split_ready):
+    bitrix = _lead(720)
+    bitrix._mock_leads[720]["STATUS_ID"] = get_settings().bitrix_lead_payment_stage_id
+    bitrix._mock_leads[720][KEY] = "LP-1-xs-1"
+    response = client.post(
+        "/webhooks/bitrix24",
+        data={"document_id[0]": "crm", "document_id[1]": "CCrmDocumentLead",
+              "document_id[2]": "LEAD_720", "code": "bitrix24.webhook"},
+    ).json()
+    assert response["reason"] == "cross_sell_lead"
+    from app.models.payment_session import PaymentSession
+    assert db_session.scalars(select(PaymentSession)).all() == []
