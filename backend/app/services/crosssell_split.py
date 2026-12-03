@@ -57,6 +57,33 @@ def _blank(value: Any) -> bool:
     return value in (None, "", [], {})
 
 
+def single_home_for_addons(bundles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A lab or study material linked to several courses on the lead appears in each
+    course's bundle. B2C Ops shows it on every card; a split lead carries money, so it
+    stays with the FIRST course only and is not copied (or charged) twice."""
+    from app.integrations.bitrix import (
+        CATALOG_PRODUCT_KIND_KEY,
+        PRODUCT_KIND_UNSET,
+        _product_row_id,
+        is_catalog_addon_kind,
+    )
+
+    seen: set[int] = set()
+    out: list[dict[str, Any]] = []
+    for bundle in bundles:
+        kept = []
+        for product in bundle["products"]:
+            pid = _product_row_id(product)
+            kind = str(product.get(CATALOG_PRODUCT_KIND_KEY) or PRODUCT_KIND_UNSET)
+            if pid is not None and is_catalog_addon_kind(kind):
+                if pid in seen:
+                    continue
+                seen.add(pid)
+            kept.append(product)
+        out.append(dict(bundle, products=kept))
+    return out
+
+
 class CrossSellSplit:
     def __init__(self, db: Session, settings: Settings | None = None, bitrix: Any = None):
         self.db = db
@@ -155,7 +182,7 @@ class CrossSellSplit:
         parent = await self.bitrix.get_lead(lead_id)
         rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
         rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
-        bundles = group_course_product_bundles(rows)
+        bundles = single_home_for_addons(group_course_product_bundles(rows))
         already = self.db.scalars(
             select(LeadSplit).where(LeadSplit.parent_lead_id == lead_id)
         ).first()
@@ -342,7 +369,7 @@ class CrossSellSplit:
         lead = lead or await self.bitrix.get_lead(int(workflow.bitrix_lead_id))
         rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=int(workflow.bitrix_lead_id))
         rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
-        if len(group_course_product_bundles(rows)) < 2:
+        if len(single_home_for_addons(group_course_product_bundles(rows))) < 2:
             return []
         _, missing = await self.identity(workflow, lead)
         return missing

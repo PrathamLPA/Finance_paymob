@@ -283,3 +283,49 @@ async def test_a_retry_after_a_failed_first_attempt_still_trims_the_parent_and_s
     # The parent keeps only its first course, even though the first attempt failed.
     kept = [r["productName"] for r in bitrix._mock_product_rows[("L", 740)]]
     assert kept == ["ACCA"]
+
+
+def _typed_rows(lead_id, rows):
+    """Rows as the catalog enrichment leaves them: Product Type and Associated course."""
+    from app.integrations.bitrix import CATALOG_ASSOCIATED_IDS_KEY, CATALOG_PRODUCT_KIND_KEY
+
+    bitrix = _lead(lead_id)
+    bitrix._mock_product_rows[("L", lead_id)] = [
+        {"productId": pid, "productName": name, "price": price, "quantity": 1,
+         CATALOG_PRODUCT_KIND_KEY: kind, CATALOG_ASSOCIATED_IDS_KEY: assoc}
+        for pid, name, price, kind, assoc in rows
+    ]
+    return bitrix
+
+
+async def test_a_lab_associated_with_its_course_stays_on_that_courses_lead(db_session, split_ready):
+    bitrix = _typed_rows(750, [
+        (10, "Test", 6000, "course", []),
+        (11, "Test lab", 500, "lab", [10]),        # Associated course = Test
+        (20, "CMA", 3500, "course", []),
+    ])
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 750), fire_trigger=False)
+    assert result["status"] == "split"
+    assert [l["course"] for l in result["leads"]] == ["CMA"]           # one new lead, not two
+    kept = [r["productName"] for r in bitrix._mock_product_rows[("L", 750)]]
+    assert kept == ["Test", "Test lab"]                                 # the lab did not leave
+
+
+async def test_a_course_and_its_lab_alone_are_not_split(db_session, split_ready):
+    _typed_rows(751, [(10, "Test", 6000, "course", []), (11, "Test lab", 500, "lab", [10])])
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 751), fire_trigger=False)
+    assert result["status"] == "single_course"
+
+
+async def test_a_lab_linked_to_two_courses_is_charged_on_one_lead_only(db_session, split_ready):
+    bitrix = _typed_rows(752, [
+        (10, "Test", 6000, "course", []),
+        (20, "CMA", 3500, "course", []),
+        (11, "Shared lab", 500, "lab", [10, 20]),   # linked to both courses
+    ])
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 752), fire_trigger=False)
+    child = bitrix._mock_leads[result["leads"][0]["lead_id"]]
+    kept = [r["productName"] for r in bitrix._mock_product_rows[("L", 752)]]
+    child_rows = [r["productName"] for r in bitrix._mock_product_rows[("L", result["leads"][0]["lead_id"])]]
+    assert kept == ["Test", "Shared lab"] and child_rows == ["CMA"]
+    assert child["OPPORTUNITY"] == "3500.00"
