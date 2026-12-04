@@ -105,3 +105,41 @@ def test_no_switch_once_the_customer_chose_on_the_link(client, seed_lead, db_ses
     _, after = _sessions(db_session, 622)
     assert after[0].status != "expired"
     assert len(after) == 1
+
+
+def test_moving_back_into_the_stage_counts_as_a_new_entry(client, seed_lead, db_session):
+    """Leaving the stage tells the backend nothing; a new MOVED_TIME is what shows a return."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.routers.webhooks import _moved_into_stage_again
+
+    def stamp(minutes_ago: int) -> str:
+        return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
+
+    old = stamp(30)
+    assert _moved_into_stage_again(db_session, 630, {"MOVED_TIME": old}) is False  # first sight, long ago
+    assert _moved_into_stage_again(db_session, 630, {"MOVED_TIME": old}) is False  # plain edit
+    assert _moved_into_stage_again(db_session, 630, {"MOVED_TIME": stamp(0)}) is True  # moved again
+    assert _moved_into_stage_again(db_session, 631, {"MOVED_TIME": stamp(0)}) is True  # first sight, just now
+    assert _moved_into_stage_again(db_session, 632, {}) is False  # no MOVED_TIME on the lead
+
+
+def test_unpaid_link_for_a_later_instalment_is_replaced_on_reentry(client, seed_lead, db_session):
+    bitrix = _card_link(client, seed_lead, 633)
+    workflow, before = _sessions(db_session, 633)
+    before[0].installment_number = 2  # the bad link: instalment 2 although nothing is paid
+    db_session.commit()
+
+    bitrix._mock_leads[633]["MOVED_TIME"] = datetime_now_iso()
+    result = _robot(client, 633)
+
+    assert result["status"] == "processed", result
+    _, after = _sessions(db_session, 633)
+    assert next(s for s in after if s.id == before[0].id).status == "expired"
+    assert any(s.status != "expired" and (s.installment_number or 1) == 1 for s in after)
+
+
+def datetime_now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()

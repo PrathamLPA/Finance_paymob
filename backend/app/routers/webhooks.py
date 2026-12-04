@@ -37,6 +37,40 @@ def _redact_sensitive(value: Any) -> Any:
     return value
 
 
+def _moved_into_stage_again(db: Session, lead_id: int, lead: dict[str, Any]) -> bool:
+    """True when the lead was moved into this stage since we last looked.
+
+    Leaving the stage sends the backend nothing, so the stored stage never changes and
+    a return would look like another edit. Bitrix's MOVED_TIME changes on every stage
+    move, so a new value means a fresh entry. With nothing stored yet, a move in the
+    last two minutes counts (the first one after this check was added)."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.app_setting import AppSetting
+
+    moved = str(lead.get("MOVED_TIME") or "").strip()
+    if not moved:
+        return False
+    key = f"lead_moved:{lead_id}"
+    row = db.get(AppSetting, key)
+    if row and row.value == moved:
+        return False
+    if row:
+        row.value = moved
+    else:
+        db.add(AppSetting(key=key, value=moved))
+    db.commit()
+    if row:
+        return True
+    try:
+        stamp = datetime.fromisoformat(moved)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - stamp < timedelta(minutes=2)
+    except ValueError:
+        return False
+
+
 async def _payment_mode_switched(
     orchestrator: Any,
     db: Session,
@@ -602,6 +636,8 @@ async def bitrix24_webhook(
         # Re-announce only when the lead truly re-enters this stage (not on every edit/comment).
         previous_stage = workflow.bitrix_lead_stage_id or ""
         entered_stage = previous_stage != stage_id
+        if _moved_into_stage_again(db, lead_id, lead):
+            entered_stage = True
         await orchestrator.warn_before_payment_if_split_would_fail(workflow, lead)
         if entered_stage:
             # Open the admission-details popup now, so it is filled before the customer pays.
@@ -618,6 +654,21 @@ async def bitrix24_webhook(
             orchestrator, db, workflow, active_session, lead, lead_id
         ):
             active_session = None  # the old link is cancelled: make one for the new mode
+        if (
+            active_session
+            and entered_stage
+            and int(getattr(active_session, "installment_number", None) or 1) > 1
+            and not (workflow.amount_paid or 0)
+        ):
+            # Nothing is paid yet, so a link for a later instalment is wrong (it was built
+            # from a plan that lost instalment 1). Drop it and rebuild from the lead.
+            orchestrator.session_service.expire_active_sessions_for_workflow(workflow)
+            logger.info(
+                "Dropped link for instalment %s of an unpaid plan | lead=%s",
+                active_session.installment_number,
+                lead_id,
+            )
+            active_session = None
         if active_session:
             # Customer chooses payment mode on the link; do not replace the session
             # when Bitrix Payment Mode UF changes.
