@@ -37,7 +37,7 @@ def _lead(lead_id):
         "TITLE": "Sam Student", "STATUS_ID": "PAYMENT_RECEIVED", "ASSIGNED_BY_ID": "77",
         "SOURCE_ID": "WEB", TOTAL: "10000|AED", PAID: "5000",
         "PHONE": [{"ID": "9", "VALUE": "+971500000000", "VALUE_TYPE": "WORK"}],
-        "UF_CRM_1771503330575": "Sam Student",
+        "UF_CRM_1771503330575": "Sam Student", "COMPANY_TITLE": "Sam Training",
     })
     bitrix._mock_product_rows[("L", lead_id)] = [
         {"productId": 1420, "productName": "ACCA", "price": 6000, "quantity": 1},
@@ -79,10 +79,11 @@ async def test_three_courses_become_the_parent_plus_two_cross_sell_leads(db_sess
     assert set(children) == {"CMA", "Excel"}
 
     cma = children["CMA"]
-    assert cma["TITLE"] == "Cross-sell - Sam Student - CMA"
+    assert cma["TITLE"] == "Sam Student"  # the parent's name, as it is
+    assert cma["SOURCE_ID"] == "46"  # Source: Cross Sell
     assert cma["STATUS_ID"] == "PAYMENT_RECEIVED" and cma["ASSIGNED_BY_ID"] == "77"
     assert str(cma["CONTACT_ID"]) == str(bitrix._mock_leads[701]["CONTACT_ID"])
-    assert cma["SOURCE_ID"] == "WEB" and cma["UF_CRM_1771503330575"] == "Sam Student"
+    assert cma["UF_CRM_1771503330575"] == "Sam Student"
     assert cma["PHONE"] == [{"VALUE": "+971500000000", "VALUE_TYPE": "WORK"}]  # no copied IDs
     assert cma["OPPORTUNITY"] == "3500.00" and cma[KEY] == "LP-701-xs-1"
     assert cma[TOTAL] == "3500.00|AED" and cma[PAID] == "1750.00"  # its share of the payment
@@ -212,7 +213,10 @@ async def test_missing_details_are_reported_before_payment_once(db_session, spli
 
     orchestrator = WorkflowOrchestrator(db_session)
     found = await orchestrator.warn_before_payment_if_split_would_fail(workflow)
-    assert found == ["The contact card and the lead have no phone number and no email."]
+    assert found == [
+        "The contact card and the lead have no phone number and no email.",
+        "The lead has no Company Name. Bitrix will not make the other courses' leads without one.",
+    ]
     await orchestrator.warn_before_payment_if_split_would_fail(workflow)
     notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 712)] if "split into" in c["COMMENT"]]
     assert len(notes) == 1 and "phone number and no email" in notes[0]

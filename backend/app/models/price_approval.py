@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
+STATUS_SUPERSEDED = "superseded"  # the lead changed after it was asked; a new one replaced it
 
 
 class PriceApproval(Base):

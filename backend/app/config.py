@@ -306,7 +306,10 @@ class Settings(BaseSettings):
     # Bitrix wants the standard company name on a new lead; copies take it from here when
     # the standard field is empty. Comma separated, first filled one wins.
     bitrix_field_lead_company_name_fields: str = "UF_CRM_1716456635959,UF_CRM_1749464340590"
-    crosssell_title_prefix: str = "Cross-sell - "
+    # Copies carry the parent's name as it is (set a prefix here to add one).
+    crosssell_title_prefix: str = ""
+    # Lead Source given to every copy: "Cross Sell" (crm.status SOURCE id; 46 on this portal).
+    crosssell_source_id: str = "46"
     # A new student's AM card, made the way bitrix-cleanup makes it (contact only).
     course_cards_am_category: str = "48"
     course_cards_am_stage: str = "C48:NEW"
@@ -365,6 +368,9 @@ class Settings(BaseSettings):
     cashdesk_origin: str = "http://localhost:3001"
     # When true: payment link is only sent after catalog price check + Estimate create
     bitrix_price_gate_enabled: bool = True
+    # Hold the payment link, the manager's approval and the split until the lead has its
+    # instalment plan, split details and admission details. Off = only warn on the lead.
+    payment_readiness_block: bool = True
     # Catalog price type used as the floor (not retail/BASE). Match xmlId and/or name.
     bitrix_catalog_min_price_type_xml_ids: str = "MIN_PRICE"
     bitrix_catalog_min_price_type_names: str = (

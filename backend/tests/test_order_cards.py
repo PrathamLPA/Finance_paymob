@@ -103,7 +103,17 @@ async def test_later_instalments_reach_every_card_the_right_way(db_session, spli
     assert deals[sales_id + 1][PAID_DEAL] == "8000.00"         # Finance: the whole order
     assert deals[sales_id + 2][PAID_DEAL] == "8000.00"         # Balance Due: the whole order
     assert deals[sales_id][PAID_DEAL] == "8000.00"             # parent Sales drives the order
-    cma = next(d for d in deals.values() if str(d.get("TITLE", "")).endswith("- CMA") and d.get("CATEGORY_ID") == "16")
+    from sqlalchemy import select
+
+    from app.models.lead_split import LeadSplit
+
+    cma_lead = db_session.scalar(
+        select(LeadSplit.child_lead_id).where(LeadSplit.course_name == "CMA")
+    )  # the copies share the parent's name, so find the course's lead from the split record
+    cma = next(
+        d for d in deals.values()
+        if str(d.get("LEAD_ID")) == str(cma_lead) and d.get("CATEGORY_ID") == "16"
+    )
     assert cma[PAID_DEAL] == "2800.00"                         # 8000 x 3500 / 10000
     assert PAID_DEAL not in deals[sales_id + 3]                # Current Revenue untouched
 

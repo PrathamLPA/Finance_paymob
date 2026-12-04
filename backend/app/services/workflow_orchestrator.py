@@ -770,7 +770,9 @@ class WorkflowOrchestrator:
         # Prefer product-derived total whenever we have product lines.
         if gate.total_payable > 0:
             workflow.total_amount = gate.total_payable
-            if not workflow.pricing_snapshot:
+            if not workflow.pricing_snapshot or Decimal(workflow.amount_paid or 0) <= 0:
+                # Frozen with the first payment; until then it follows the lead, so a
+                # corrected amount is not overridden by an earlier attempt.
                 workflow.pricing_snapshot = pricing_snapshot_from_gate(
                     gate, currency=currency
                 )
@@ -1016,6 +1018,21 @@ class WorkflowOrchestrator:
                 workflow.bitrix_estimate_id,
                 next_step,
             )
+            if Decimal(workflow.amount_paid or 0) <= 0:
+                # The agent may have corrected an amount since the estimate was made.
+                try:
+                    await self.bitrix.update_estimate(
+                        workflow.bitrix_estimate_id,
+                        currency=currency,
+                        opportunity=gate_total,
+                        tax_value=gate_tax,
+                        product_rows=product_rows,
+                        comments=comment,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Estimate %s not refreshed | lead=%s", workflow.bitrix_estimate_id, lead_id
+                    )
             # When awaiting approval, request_manager_approval posts the pending note.
             # Manager-approve path also skips (APPROVED comment is enough).
             if post_timeline_comment and not awaiting_approval:
@@ -1114,6 +1131,7 @@ class WorkflowOrchestrator:
         else:
             await self.sync_workflow_from_lead(workflow, lead_data)
             if not skip_price_gate:
+                await self.ensure_ready_for_payment(workflow, lead_data)
                 await self._enforce_price_gate_and_create_estimate(
                     workflow, lead=lead_data
                 )
@@ -2605,6 +2623,28 @@ class WorkflowOrchestrator:
 
             schedule_completion(split_lead)
             self._split_lead = None
+
+    async def ensure_ready_for_payment(
+        self, workflow: CustomerWorkflow, lead: dict | None = None
+    ) -> None:
+        """Before the estimate, the manager's approval and the link: the lead must hold its
+        instalment plan, what the split needs and every course's admission details.
+        Raises PaymentNotReady (after saying what is missing on the lead) when not."""
+        if not self.settings.payment_readiness_block:
+            return
+        from app.services import payment_readiness
+
+        lead = lead or await self.bitrix.get_lead(workflow.bitrix_lead_id)
+        problems = await payment_readiness.problems_for(self, workflow, lead)
+        if not problems:
+            return
+        await payment_readiness.post_once(self, workflow, problems)
+        logger.warning(
+            "Payment link held: lead not ready | lead=%s problems=%s",
+            workflow.bitrix_lead_id,
+            problems,
+        )
+        raise payment_readiness.PaymentNotReady(problems)
 
     async def warn_before_payment_if_split_would_fail(
         self, workflow: CustomerWorkflow, lead: dict | None = None

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db.session import get_db
 from app.integrations.paymob import extract_transaction_obj
+from app.services.payment_readiness import PaymentNotReady
 from app.services.price_approval_service import PriceApprovalPending
 from app.services.cash_collection_service import CashCollectionQueued
 from app.services.workflow_orchestrator import WorkflowOrchestrator
@@ -638,7 +639,8 @@ async def bitrix24_webhook(
         entered_stage = previous_stage != stage_id
         if _moved_into_stage_again(db, lead_id, lead):
             entered_stage = True
-        await orchestrator.warn_before_payment_if_split_would_fail(workflow, lead)
+        if not settings.payment_readiness_block:
+            await orchestrator.warn_before_payment_if_split_would_fail(workflow, lead)
         if entered_stage:
             # Open the admission-details popup now, so it is filled before the customer pays.
             try:
@@ -720,6 +722,13 @@ async def bitrix24_webhook(
             # Release the request DB connection before long Bitrix/Paymob work.
             db.commit()
             session = await orchestrator.initiate_payment_from_lead(lead_id, lead_data=lead)
+        except PaymentNotReady as exc:
+            orchestrator.note_lead_stage(lead_id, stage_id)
+            return {
+                "status": "not_ready",
+                "lead_id": lead_id,
+                "problems": exc.problems,
+            }
         except PriceApprovalPending as exc:
             workflow = orchestrator.get_or_create_workflow(lead_id)
             orchestrator.note_lead_stage(lead_id, stage_id)

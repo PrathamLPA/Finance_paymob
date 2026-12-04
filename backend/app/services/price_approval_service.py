@@ -18,6 +18,7 @@ from app.models.customer_workflow import CustomerWorkflow
 from app.models.price_approval import (
     STATUS_APPROVED,
     STATUS_PENDING,
+    STATUS_SUPERSEDED,
     STATUS_REJECTED,
     PriceApproval,
 )
@@ -137,6 +138,24 @@ class PriceApprovalService:
                 PriceApproval.status == STATUS_PENDING,
             )
             .order_by(PriceApproval.created_at.desc())
+        )
+
+    @staticmethod
+    def _changed_since(
+        approval: PriceApproval,
+        gate: PriceGateResult,
+        installment_policy: dict[str, Any] | None,
+    ) -> bool:
+        """True when courses, prices, tax, total or instalment terms differ from the request."""
+        payload = approval.lines_payload or {}
+        if _lines_signature(payload.get("lines") or []) != _lines_signature(
+            _lines_payload(gate.lines)["lines"]
+        ):
+            return True
+        if gate.total_payable > 0 and approval.total_payable != f"{gate.total_payable:.2f}":
+            return True
+        return _policy_signature(payload.get("installment_policy")) != _policy_signature(
+            installment_policy
         )
 
     def find_approved_match(
@@ -344,6 +363,17 @@ class PriceApprovalService:
     ) -> PriceApproval:
         """Create/reuse a pending approval and email the owner's manager."""
         existing = self.get_pending_for_lead(workflow.bitrix_lead_id)
+        if existing and gate is not None and self._changed_since(existing, gate, installment_policy):
+            # The agent corrected the lead after the request went out: the manager must
+            # see the numbers as they are now, not the old ones.
+            existing.status = STATUS_SUPERSEDED
+            self.db.commit()
+            logger.info(
+                "Pending approval %s replaced: the lead changed | lead=%s",
+                existing.id,
+                workflow.bitrix_lead_id,
+            )
+            existing = None
         if existing:
             expires = existing.expires_at
             if expires.tzinfo is None:

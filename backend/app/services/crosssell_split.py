@@ -4,7 +4,7 @@ When a paid lead with three courses reaches Deal Won (every course has its admis
 details), and the switch in Settings is on:
 
   * the lead keeps only its FIRST course (and that course's lab / study material),
-  * every other course becomes a new lead titled "Cross-sell - <lead> - <course>" with:
+  * every other course becomes a new lead with the parent's name and Source "Cross Sell", with:
       - every field of the parent lead (contact, company, source, notes, all custom fields),
       - that course's products and price,
       - the payment information as that course's share (split by course price),
@@ -213,7 +213,8 @@ class CrossSellSplit:
             logger.exception("Cross-sell: parent files not copied | lead=%s", lead_id)
         currency = str(parent.get("CURRENCY_ID") or workflow.currency or "AED")
         title = str(parent.get("TITLE") or workflow.customer_name or f"Lead {lead_id}")
-        prefix = self.settings.crosssell_title_prefix or "Cross-sell - "
+        prefix = self.settings.crosssell_title_prefix or ""
+        source_id = (self.settings.crosssell_source_id or "").strip()
         key_field = self.settings.bitrix_field_lead_crosssell_key
         records = {
             r.product_key: r for r in self.db.scalars(
@@ -242,8 +243,10 @@ class CrossSellSplit:
                         fields.update(af.to_bitrix_fields(
                             record.values, entity="lead", enum_ids=lead_enums, currency=currency
                         ))
+                    if source_id:
+                        fields["SOURCE_ID"] = source_id
                     fields.update({
-                        "TITLE": f"{prefix}{title} - {item.course_name}",
+                        "TITLE": f"{prefix}{title}",
                         "STATUS_ID": parent.get("STATUS_ID"),
                         "OPPORTUNITY": str(Decimal(item.amount).quantize(CENT)),
                         "CURRENCY_ID": currency,
@@ -407,9 +410,14 @@ class CrossSellSplit:
             amount = Decimal(str(_bundle_opportunity(bundle["products"]) or "0"))
             if amount <= 0:
                 found.append(f"{title} has no price, so its lead would carry AED 0.")
-        _, missing = await self.identity(workflow, lead)
+        who, missing = await self.identity(workflow, lead)
         if missing:
             found.append(f"The contact card and the lead have no {' and no '.join(missing)}.")
+        if not who.get("COMPANY_TITLE"):
+            found.append(
+                "The lead has no Company Name. Bitrix will not make the other courses' "
+                "leads without one."
+            )
         return found
 
     async def preflight(self, workflow: CustomerWorkflow, lead: dict[str, Any] | None = None) -> list[str]:

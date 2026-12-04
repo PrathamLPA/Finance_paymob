@@ -77,7 +77,7 @@ reaches Deal Won (every course has its admission details):
 
 - **The parent lead keeps its first course** (with its lab / study material) and its share
   of the payment.
-- **Every other course becomes a new lead** titled `Cross-sell - <lead> - <course>` with:
+- **Every other course becomes a new lead** with the **parent's name as it is** and **Source = Cross Sell** (`CROSSSELL_SOURCE_ID`, 46 on this portal) with:
   - every field of the parent (contact, company, source, phone and email, every custom
     field) and its file fields (payment proof, invoice);
   - that course's products and price, and its share of the payment (split by course price);
@@ -95,7 +95,7 @@ reaches Deal Won (every course has its admission details):
 1. Create the field (with the others): `python backend/scripts/create_course_card_fields.py --create`
 2. Railway: `BITRIX_FIELD_LEAD_CROSSSELL_KEY=UF_CRM_LP_CROSSSELL_KEY`
 3. **bitrix-cleanup (to change later):** leave leads alone that have the "Cross-sell of lead"
-   field set (or a title starting with `Cross-sell - `). Until then it may classify them as
+   field set (or Source = Cross Sell). Until then it may classify them as
    Repeated and re-route their owner.
 4. Settings → **Cross-sell split** → on.
 
@@ -110,7 +110,7 @@ reaches Deal Won (every course has its admission details):
 
 | Card | How many | Made by |
 |---|---|---|
-| Leads | 1 parent (first course) + 1 "Cross-sell - ..." per other course | our app |
+| Leads | 1 parent (first course) + 1 "Cross Sell"-source lead (parent's name) per other course | our app |
 | Sales | 1 per lead (= per course) | robots |
 | B2C Ops | 1 per course, with that course's admission details | robots |
 | AM | 1 per student | robots + bitrix-cleanup |
@@ -119,8 +119,9 @@ reaches Deal Won (every course has its admission details):
 - **Parent lead.** It keeps the **whole order's** payment fields. Finance, dues and
   instalments are per order and are driven by the parent's Sales card. Each cross-sell lead
   carries its course's share.
-- **Robot conditions** (added 1 Dec 2026). The robots skip the cross-sell Sales cards
-  through the condition *Name doesn't include "Cross-sell -"* on:
+- **Robot conditions.** The copies no longer have "Cross-sell -" in their name, so change the
+  condition from *Name doesn't include "Cross-sell -"* to **Source is not "Cross Sell"**
+  (the deal keeps the lead's source) on:
   - Sales pipeline, Deal Closed: Copy deal → Finance, Copy to Balance Due Pipeline, Copy to
     Current Revenue Pipeline, Copy deal → Old Leads;
   - Finance pipeline, 2nd payment collection: the instalment outbound webhook.

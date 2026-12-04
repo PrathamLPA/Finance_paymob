@@ -143,3 +143,118 @@ def datetime_now_iso() -> str:
     from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).isoformat()
+
+
+# ── readiness gate: everything is asked for before the approval and the link ──────────
+
+def _ready_lead(lead_id: int, **extra):
+    """A lead with a full 3-instalment plan; the tests then break one thing at a time."""
+    from app.integrations.factory import get_bitrix_client
+
+    settings = get_settings()
+    bitrix = get_bitrix_client()
+    bitrix.seed_lead(lead_id, email=f"r{lead_id}@test.com", name="Ready", amount=Decimal("3000"))
+    bitrix._mock_leads[lead_id].update({
+        settings.bitrix_field_installment_count: "3",
+        settings.bitrix_field_installment_1: "1000",
+        settings.bitrix_field_installment_2: "1000",
+        settings.bitrix_field_installment_2_due_date: "2026-12-20",
+        settings.bitrix_field_installment_3: "1000",
+        settings.bitrix_field_installment_3_due_date: "2027-01-20",
+        **extra,
+    })
+    return bitrix
+
+
+def test_missing_instalment_dates_hold_everything_and_say_so(client, db_session, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "bitrix_price_gate_enabled", False)
+    bitrix = _ready_lead(640)
+    lead = bitrix._mock_leads[640]
+    lead[settings.bitrix_field_installment_2_due_date] = ""
+    lead[settings.bitrix_field_installment_3_due_date] = ""
+    lead["STATUS_ID"] = settings.bitrix_lead_payment_stage_id
+
+    result = _robot(client, 640)
+
+    assert result["status"] == "not_ready", result
+    assert any("Installment 2 needs a due date" in p for p in result["problems"])
+    assert any("Installment 3 needs a due date" in p for p in result["problems"])
+    workflow, sessions = _sessions(db_session, 640)
+    assert sessions == [] and not workflow.bitrix_estimate_id
+    comments = [c["COMMENT"] for c in bitrix._mock_comments.get(("LEAD", 640), [])]
+    assert any("payment link is not generated yet" in c.lower() for c in comments)
+
+
+def test_once_filled_the_next_entry_goes_through(client, db_session, monkeypatch):
+    from app.models.app_setting import AppSetting
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "bitrix_price_gate_enabled", False)
+    bitrix = _ready_lead(641)
+    lead = bitrix._mock_leads[641]
+    lead[settings.bitrix_field_installment_2_due_date] = ""
+    lead["STATUS_ID"] = settings.bitrix_lead_payment_stage_id
+    assert _robot(client, 641)["status"] == "not_ready"
+
+    lead[settings.bitrix_field_installment_2_due_date] = "2026-12-20"
+    row = db_session.get(AppSetting, "payment_readiness:641")
+    if row:  # not "repeated within a minute": the agent fixed it and moved the lead again
+        row.value = "x|0"
+        db_session.commit()
+    result = _robot(client, 641)
+
+    assert result["status"] in ("processed", "cash_queued", "pending_approval"), result  # past the readiness check
+
+
+def test_count_without_any_instalments_is_held(client, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "bitrix_price_gate_enabled", False)
+    bitrix = _ready_lead(642)
+    lead = bitrix._mock_leads[642]
+    for code in (
+        settings.bitrix_field_installment_1, settings.bitrix_field_installment_2,
+        settings.bitrix_field_installment_2_due_date, settings.bitrix_field_installment_3,
+        settings.bitrix_field_installment_3_due_date,
+    ):
+        lead.pop(code, None)
+    lead["STATUS_ID"] = settings.bitrix_lead_payment_stage_id
+    result = _robot(client, 642)
+    assert result["status"] == "not_ready"
+    assert any("Number of installments is 3" in p for p in result["problems"])
+
+
+def test_a_changed_pending_approval_is_replaced_not_reused(db_session):
+    """The agent corrected an amount after the request went out: the manager sees the new one."""
+    import asyncio
+
+    from app.models.price_approval import STATUS_PENDING, STATUS_SUPERSEDED, PriceApproval
+    from app.services.estimate_price_gate import evaluate_price_gate
+    from app.services.price_approval_service import PriceApprovalService
+
+    settings = get_settings()
+    bitrix = _ready_lead(643)
+    bitrix.seed_user(77, email="owner@test.com", name="Owner", department_ids=[5])
+    bitrix.seed_user(78, email="boss@test.com", name="Boss", department_ids=[5])
+    bitrix.seed_department_manager(5, 78)
+    bitrix._mock_leads[643]["ASSIGNED_BY_ID"] = 77
+    workflow = CustomerWorkflow(bitrix_lead_id=643, customer_name="Ready", total_amount=Decimal("0"))
+    db_session.add(workflow)
+    db_session.commit()
+
+    def gate_for(price):
+        rows = [{"productId": 11, "productName": "Course", "price": price, "quantity": 1}]
+        return evaluate_price_gate(rows, {})
+
+    service = PriceApprovalService(db_session, settings)
+    first = asyncio.run(service.request_manager_approval(workflow, gate_for(900), lead=bitrix._mock_leads[643]))
+    same = asyncio.run(service.request_manager_approval(workflow, gate_for(900), lead=bitrix._mock_leads[643]))
+    assert same.id == first.id  # nothing changed: still the same request
+
+    second = asyncio.run(service.request_manager_approval(workflow, gate_for(1100), lead=bitrix._mock_leads[643]))
+
+    assert second.id != first.id and second.total_payable == "1100.00"
+    db_session.refresh(first)
+    assert first.status == STATUS_SUPERSEDED
+    pending = db_session.query(PriceApproval).filter_by(bitrix_lead_id=643, status=STATUS_PENDING).all()
+    assert [a.id for a in pending] == [second.id]

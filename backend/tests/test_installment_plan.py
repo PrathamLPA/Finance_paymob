@@ -199,11 +199,11 @@ async def test_invalid_indicated_plan_blocks_payment_link(db_session, monkeypatc
     )
 
     orchestrator = WorkflowOrchestrator(db_session)
-    with pytest.raises(ValueError, match="Installment plan is incomplete"):
+    with pytest.raises(ValueError, match="Installment 2 is missing amount and due date"):
         await orchestrator.initiate_payment_from_lead(702)
 
     comments = bitrix._mock_comments.get(("LEAD", 702), [])
-    assert any("Installment plan is incomplete" in c["COMMENT"] for c in comments)
+    assert any("Installment 3 is missing amount and due date" in c["COMMENT"] for c in comments)
 
 
 @pytest.mark.asyncio
