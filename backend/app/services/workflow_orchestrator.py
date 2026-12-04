@@ -1527,10 +1527,15 @@ class WorkflowOrchestrator:
                 amount = Decimal(str(raw["amount"])).quantize(Decimal("0.01"))
             if raw.get("due_date"):
                 due = parse_bitrix_date(raw["due_date"])
-            if amount is None or due is None:
+            # Instalment 1's date is stamped when it is paid, so it is blank until then.
+            if amount is None or (due is None and number != 1):
                 continue
             base[number] = ParsedInstallment(number=number, amount=amount, due_date=due)
-        return [base[n] for n in sorted(base) if base[n].amount is not None and base[n].due_date]
+        return [
+            base[n]
+            for n in sorted(base)
+            if base[n].amount is not None and (base[n].due_date or n == 1)
+        ]
 
     def _product_lines_from_approval(
         self,

@@ -199,3 +199,80 @@ async def test_first_installment_below_50_needs_approval_even_without_full_plan(
     public = orchestrator.approval_service.to_public_dict(approval)
     assert "installment" in public["approval_kinds"]
     assert any("below the 50" in r for r in public["installment_policy"]["reasons"])
+
+
+@pytest.mark.asyncio
+async def test_approved_plan_keeps_installment_1_when_its_date_is_still_blank(
+    db_session, monkeypatch
+):
+    """Instalment 1's date is stamped when it is paid, so it is blank at approval time.
+    The approved plan must still start with instalment 1, not jump to instalment 2."""
+    monkeypatch.setenv("BITRIX_PRICE_GATE_ENABLED", "true")  # the price check stops it first, as in real life
+    monkeypatch.setenv("BITRIX_APPROVAL_FALLBACK_EMAIL", "manager@test.com")
+    settings = _settings()
+
+    bitrix = get_bitrix_client()
+    bitrix.seed_lead(722, email="blank@test.com", name="Blank Date", amount=Decimal("52500"))
+    bitrix._mock_leads[722].update(
+        {
+            settings.bitrix_field_installment_count: "2",
+            settings.bitrix_field_installment_1: "25000",
+            settings.bitrix_field_installment_2: "25000",
+            settings.bitrix_field_installment_2_due_date: "2026-12-05",
+        }
+    )
+
+    bitrix.seed_lead_products(
+        722,
+        [{"productId": 4776, "productName": "EV course", "price": 52500, "quantity": 1,
+          "taxRate": 5, "taxIncluded": "Y"}],  # 5% VAT inside; not in the catalog: needs approval
+    )
+    get_settings.cache_clear()
+
+    orchestrator = WorkflowOrchestrator(db_session)
+    with pytest.raises(PriceApprovalPending) as pending:
+        await orchestrator.initiate_payment_from_lead(722)
+    token = pending.value.approval_url.rsplit("/", 1)[-1]
+
+    session = await orchestrator.complete_approved_payment(token, note="OK")
+
+    assert session.installment_number == 1
+    assert session.charge_source == "installment_1"
+    assert session.charge_amount == Decimal("25000.00")
+    plan = sorted(session.workflow.installments, key=lambda r: r.installment_number)
+    assert [r.installment_number for r in plan] == [1, 2]
+
+
+def test_a_saved_plan_missing_installment_1_is_rebuilt_while_nothing_is_paid(db_session):
+    """Lead 606780 was saved with only instalment 2. While unpaid it is rebuilt from Bitrix."""
+    from datetime import date
+
+    from app.models.customer_workflow import CustomerWorkflow
+    from app.models.workflow_installment import WorkflowInstallment
+    from app.services.installment_plan import sync_installment_plan_from_lead
+
+    settings = _settings()
+    workflow = CustomerWorkflow(
+        bitrix_lead_id=723, customer_name="Shallow", customer_email="s@test.com",
+        total_amount=Decimal("52500"), amount_paid=Decimal("0"),
+    )
+    db_session.add(workflow)
+    db_session.commit()
+    db_session.add(WorkflowInstallment(
+        workflow_id=workflow.id, installment_number=2, amount=Decimal("25000"), due_date=date(2026, 12, 5)
+    ))
+    db_session.commit()
+    db_session.refresh(workflow)
+    lead = {
+        settings.bitrix_field_installment_count: "2",
+        settings.bitrix_field_installment_1: "25000",
+        settings.bitrix_field_installment_2: "25000",
+        settings.bitrix_field_installment_2_due_date: "2026-12-05",
+    }
+
+    result = sync_installment_plan_from_lead(
+        db_session, workflow, lead, settings, payable_total=Decimal("52500")
+    )
+
+    assert result == "replaced"
+    assert [r.installment_number for r in sorted(workflow.installments, key=lambda r: r.installment_number)] == [1, 2]

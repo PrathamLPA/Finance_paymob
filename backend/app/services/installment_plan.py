@@ -299,6 +299,19 @@ def sync_installment_plan_from_lead(
     if paid > 0:
         return "unchanged"
 
+    # A plan saved without instalment 1 (it has no date until it is paid) would send the
+    # customer to instalment 2 first. Nothing is paid, so rebuild it from Bitrix.
+    saved = list(workflow.installments or [])
+    if saved and min(int(r.installment_number) for r in saved) > 1:
+        usable = [
+            s
+            for s in parse_installment_candidates(lead, settings)
+            if s.amount is not None and s.amount > 0 and (s.number == 1 or s.due_date is not None)
+        ]
+        if any(s.number == 1 for s in usable):
+            persist_installment_plan(db, workflow, usable, replace=True)
+            return "replaced"
+
     validation = validate_installment_plan(
         lead, settings, payable_total=payable_total
     )
