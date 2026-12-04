@@ -399,3 +399,27 @@ def test_moving_a_lead_to_generate_payment_link_opens_the_popup(client, db_sessi
     )
     assert response.status_code == 200
     assert [(u, m["reason"]) for u, m in sent] == [(55, "payment_link")]
+
+
+async def test_the_company_typed_in_the_custom_field_fills_bitrix_company_name(db_session, split_ready):
+    """Lead 606826: 'Company Name' was filled, but Bitrix checks the standard company name."""
+    bitrix = _contact_only_lead(713)
+    bitrix._mock_leads[713]["UF_CRM_1716456635959"] = "Acme Training"
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 713), fire_trigger=False)
+    assert result["status"] == "split"
+    child = bitrix._mock_leads[result["leads"][0]["lead_id"]]
+    assert child["COMPANY_TITLE"] == "Acme Training"
+
+
+async def test_a_company_refusal_tells_the_agent_which_field_to_fill(db_session, split_ready):
+    bitrix = _lead(714)
+    posted = []
+
+    async def note(**kw):
+        posted.append(kw["comment"])
+
+    bitrix.add_timeline_comment = note
+    await CrossSellSplit(db_session)._explain_refusal(
+        714, "Accounting", [], RuntimeError('{"error_description": "The field \\"Company name\\" is required"}')
+    )
+    assert "Company Name field" in posted[0]

@@ -302,6 +302,10 @@ class Settings(BaseSettings):
     # Lead text field holding "LP-<parent>-xs-<n>" on each Cross-sell lead the app makes;
     # it finds the lead again after a restart, and bitrix-cleanup can skip such leads.
     bitrix_field_lead_crosssell_key: str = ""
+    # Custom lead fields agents type the company into ("Company Name", "Company Name (B2C)").
+    # Bitrix wants the standard company name on a new lead; copies take it from here when
+    # the standard field is empty. Comma separated, first filled one wins.
+    bitrix_field_lead_company_name_fields: str = "UF_CRM_1716456635959,UF_CRM_1749464340590"
     crosssell_title_prefix: str = "Cross-sell - "
     # A new student's AM card, made the way bitrix-cleanup makes it (contact only).
     course_cards_am_category: str = "48"

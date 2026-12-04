@@ -349,6 +349,15 @@ class CrossSellSplit:
             value = parent.get(code) or contact.get(code)
             if not value and code == "NAME":
                 value = workflow.customer_name
+            if not value and code == "COMPANY_TITLE":
+                # Agents type the company into a custom "Company Name" field; Bitrix's
+                # own company name is what a new lead is checked against.
+                for field in (self.settings.bitrix_field_lead_company_name_fields or "").split(","):
+                    field = field.strip()
+                    text = str(parent.get(field) or "").strip() if field else ""
+                    if text:
+                        value = text
+                        break
             if value:
                 out[code] = value
         missing: list[str] = []
@@ -452,6 +461,10 @@ class CrossSellSplit:
             f"Add the {' and '.join(missing)} to the contact card (or the lead). "
             if missing else ""
         )
+        if "company name" in reason.lower():
+            todo += (
+                "Fill the lead's Company Name field (the app copies it to the new lead). "
+            )
         try:
             await self.bitrix.add_timeline_comment(
                 entity_type="lead", entity_id=lead_id,
