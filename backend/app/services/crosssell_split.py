@@ -360,6 +360,49 @@ class CrossSellSplit:
             missing.append("name")
         return out, missing
 
+    async def problems(
+        self, workflow: CustomerWorkflow, lead: dict[str, Any] | None = None
+    ) -> list[str]:
+        """Before payment: what would make the split of this lead come out wrong, as
+        sentences an agent can act on. Empty when the lead has one course or all is fine."""
+        from app.integrations.bitrix import (
+            CATALOG_PRODUCT_KIND_KEY,
+            PRODUCT_KIND_UNSET,
+            _bundle_opportunity,
+            group_course_product_bundles,
+            is_catalog_addon_kind,
+        )
+
+        if not self.active():
+            return []
+        lead_id = int(workflow.bitrix_lead_id)
+        lead = lead or await self.bitrix.get_lead(lead_id)
+        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
+        bundles = single_home_for_addons(group_course_product_bundles(rows))
+        if len(bundles) < 2:
+            return []
+        found: list[str] = []
+        for bundle in bundles:
+            title = str(bundle.get("title") or "A product")
+            only_addons = all(
+                is_catalog_addon_kind(str(p.get(CATALOG_PRODUCT_KIND_KEY) or PRODUCT_KIND_UNSET))
+                for p in bundle["products"]
+            )
+            if only_addons:
+                found.append(
+                    f"{title} is a lab / study material that is not linked to any course on "
+                    "this lead, so it would become a lead of its own. Set its Associated "
+                    "course in the catalog, or remove it from the lead."
+                )
+            amount = Decimal(str(_bundle_opportunity(bundle["products"]) or "0"))
+            if amount <= 0:
+                found.append(f"{title} has no price, so its lead would carry AED 0.")
+        _, missing = await self.identity(workflow, lead)
+        if missing:
+            found.append(f"The contact card and the lead have no {' and no '.join(missing)}.")
+        return found
+
     async def preflight(self, workflow: CustomerWorkflow, lead: dict[str, Any] | None = None) -> list[str]:
         """Before payment: what a split of this lead would be missing (empty when fine)."""
         from app.integrations.bitrix import group_course_product_bundles

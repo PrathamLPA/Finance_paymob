@@ -384,6 +384,35 @@ class AdmissionService:
         self.db.commit()
         return {"status": "prompted", "lead_id": lead_id, "delivery": sent}
 
+    async def prompt_at_payment_link(self, lead_id: int, lead: dict[str, Any]) -> dict[str, Any]:
+        """The lead has just entered Generate Payment Link: open the popup for the person
+        who moved it if any course still needs its admission details, so they are filled
+        before the customer pays. A popup only; it never blocks the payment link."""
+        if not self.enabled:
+            return {"status": "off"}
+        if str(lead.get("STATUS_ID") or "").upper() in CLOSED_LEAD_STAGES:
+            return {"status": "closed_lead"}
+        actor = 0
+        for code in ("MOVED_BY_ID", "MODIFY_BY_ID", "ASSIGNED_BY_ID"):
+            value = str(lead.get(code) or "").strip()
+            if value.isdigit() and int(value) > 0 and self.may_prompt(int(value)):
+                actor = int(value)
+                break
+        if not actor:
+            return {"status": "not_prompted"}
+        courses = await self.courses_on_lead(int(lead_id))
+        view = await self.lead_view(int(lead_id), courses)
+        missing = [c for c in view["courses"] if not c["complete"]]
+        if not missing:
+            return {"status": "complete"}
+        sent = await self.prompt(int(lead_id), actor, missing, reason="payment_link")
+        state = self.state(int(lead_id))
+        state.last_prompt_sig = "|".join(sorted(c["key"] for c in courses))[:4000]
+        state.last_prompt_user_id = actor
+        state.last_prompt_at = _now()
+        self.db.commit()
+        return {"status": "prompted", "delivery": sent}
+
     async def prompt(
         self, lead_id: int, user_id: int, missing: list[dict[str, Any]], *, reason: str
     ) -> str:

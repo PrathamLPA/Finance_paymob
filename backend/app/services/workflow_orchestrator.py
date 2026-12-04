@@ -2609,8 +2609,9 @@ class WorkflowOrchestrator:
     async def warn_before_payment_if_split_would_fail(
         self, workflow: CustomerWorkflow, lead: dict | None = None
     ) -> list[str]:
-        """On Generate Payment Link: tell the agent, on the lead, what the cross-sell split
-        will be missing (phone, email, name), so it is fixed before the customer pays.
+        """On Generate Payment Link: tell the agent, on the lead, what would make the
+        cross-sell split come out wrong (missing phone / email / name, a lab linked to no
+        course, a course with no price), so it is corrected before the customer pays.
 
         Best effort: it never blocks the payment link. The same note is not posted twice.
         """
@@ -2621,20 +2622,20 @@ class WorkflowOrchestrator:
         key = f"crosssell_preflight:{lead_id}"
         try:
             splitter = CrossSellSplit(self.db, self.settings, self.bitrix)
-            missing = await splitter.preflight(workflow, lead)
+            problems = await splitter.problems(workflow, lead)
             row = self.db.get(AppSetting, key)
-            digest = hashlib.sha256(",".join(missing).encode("utf-8")).hexdigest() if missing else ""
+            digest = hashlib.sha256("|".join(problems).encode("utf-8")).hexdigest() if problems else ""
             if (row.value if row else "") == digest:
-                return missing
-            if missing:
+                return problems
+            if problems:
                 await self.bitrix.add_timeline_comment(
                     entity_type="LEAD",
                     entity_id=lead_id,
                     comment=(
                         "This lead has more than one course, so after payment it is split into "
-                        "one lead per course. The contact card and the lead have no "
-                        f"{' and no '.join(missing)}. Add it before the customer pays, "
-                        "or the other courses' leads cannot be made."
+                        "one lead per course. The split would not come out right:\n- "
+                        + "\n- ".join(problems)
+                        + "\nCorrect this before the customer pays."
                     ),
                 )
             if row is None:
@@ -2643,7 +2644,7 @@ class WorkflowOrchestrator:
             else:
                 row.value = digest
             self.db.commit()
-            return missing
+            return problems
         except Exception:
             logger.exception("Cross-sell pre-payment check failed | lead=%s", lead_id)
             return []

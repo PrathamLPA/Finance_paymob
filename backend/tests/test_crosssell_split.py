@@ -211,7 +211,8 @@ async def test_missing_details_are_reported_before_payment_once(db_session, spli
     assert await CrossSellSplit(db_session).preflight(workflow) == ["phone number", "email"]
 
     orchestrator = WorkflowOrchestrator(db_session)
-    assert await orchestrator.warn_before_payment_if_split_would_fail(workflow) == ["phone number", "email"]
+    found = await orchestrator.warn_before_payment_if_split_would_fail(workflow)
+    assert found == ["The contact card and the lead have no phone number and no email."]
     await orchestrator.warn_before_payment_if_split_would_fail(workflow)
     notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 712)] if "split into" in c["COMMENT"]]
     assert len(notes) == 1 and "phone number and no email" in notes[0]
@@ -329,3 +330,72 @@ async def test_a_lab_linked_to_two_courses_is_charged_on_one_lead_only(db_sessio
     child_rows = [r["productName"] for r in bitrix._mock_product_rows[("L", result["leads"][0]["lead_id"])]]
     assert kept == ["Test", "Shared lab"] and child_rows == ["CMA"]
     assert child["OPPORTUNITY"] == "3500.00"
+
+
+async def test_a_lab_linked_to_no_course_and_a_free_course_are_flagged_before_payment(
+    db_session, split_ready
+):
+    bitrix = _typed_rows(760, [
+        (10, "Test", 6000, "course", []),
+        (11, "Loose lab", 500, "lab", [99]),       # linked to a course that is not on the lead
+        (20, "Free workshop", 0, "course", []),
+    ])
+    bitrix._mock_leads[760]["PHONE"] = [{"ID": "1", "VALUE": "+971500000000", "VALUE_TYPE": "WORK"}]
+    workflow = _workflow(db_session, 760)
+
+    orchestrator = WorkflowOrchestrator(db_session)
+    found = await orchestrator.warn_before_payment_if_split_would_fail(workflow)
+
+    assert any("Loose lab" in p and "not linked to any course" in p for p in found)
+    assert any("Free workshop" in p and "no price" in p for p in found)
+    notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 760)] if "would not come out right" in c["COMMENT"]]
+    assert len(notes) == 1 and "Correct this before the customer pays." in notes[0]
+
+
+async def test_a_clean_multi_course_lead_gets_no_warning(db_session, split_ready):
+    bitrix = _typed_rows(761, [
+        (10, "Test", 6000, "course", []),
+        (11, "Test lab", 500, "lab", [10]),
+        (20, "CMA", 3500, "course", []),
+    ])
+    bitrix._mock_leads[761]["PHONE"] = [{"ID": "1", "VALUE": "+971500000000", "VALUE_TYPE": "WORK"}]
+    bitrix._mock_leads[761]["EMAIL"] = [{"ID": "2", "VALUE": "a@b.co", "VALUE_TYPE": "WORK"}]
+    bitrix._mock_leads[761]["NAME"] = "Sam"
+    workflow = _workflow(db_session, 761)
+    assert await WorkflowOrchestrator(db_session).warn_before_payment_if_split_would_fail(workflow) == []
+    assert not [c for c in bitrix._mock_comments.get(("LEAD", 761), []) if "split into" in c["COMMENT"]]
+
+
+async def test_the_popup_opens_for_whoever_moved_the_lead_to_generate_payment_link(
+    db_session, split_ready, monkeypatch
+):
+    from app.services import admission_push
+
+    sent = []
+    monkeypatch.setattr(admission_push, "publish", lambda user, message: sent.append((user, message)) or True)
+    bitrix = _lead(762)
+    bitrix._mock_leads[762]["MOVED_BY_ID"] = "55"
+
+    result = await AdmissionService(db_session).prompt_at_payment_link(762, bitrix._mock_leads[762])
+
+    assert result["status"] == "prompted"
+    assert sent and sent[0][0] == 55 and sent[0][1]["reason"] == "payment_link"
+    assert sent[0][1]["courses"]          # the courses that still need details
+
+
+def test_moving_a_lead_to_generate_payment_link_opens_the_popup(client, db_session, split_ready, monkeypatch):
+    from app.services import admission_push
+
+    sent = []
+    monkeypatch.setattr(admission_push, "publish", lambda user, message: sent.append((user, message)) or True)
+    bitrix = _lead(770)
+    bitrix._mock_leads[770].update({
+        "STATUS_ID": get_settings().bitrix_lead_payment_stage_id, "MOVED_BY_ID": "55",
+    })
+    response = client.post(
+        "/webhooks/bitrix24",
+        data={"document_id[0]": "crm", "document_id[1]": "CCrmDocumentLead",
+              "document_id[2]": "LEAD_770", "code": "bitrix24.webhook"},
+    )
+    assert response.status_code == 200
+    assert [(u, m["reason"]) for u, m in sent] == [(55, "payment_link")]

@@ -603,6 +603,16 @@ async def bitrix24_webhook(
         previous_stage = workflow.bitrix_lead_stage_id or ""
         entered_stage = previous_stage != stage_id
         await orchestrator.warn_before_payment_if_split_would_fail(workflow, lead)
+        if entered_stage:
+            # Open the admission-details popup now, so it is filled before the customer pays.
+            try:
+                from app.services.admission_service import AdmissionService
+
+                await AdmissionService(db, settings, orchestrator.bitrix).prompt_at_payment_link(
+                    lead_id, lead
+                )
+            except Exception:
+                logger.exception("Admissions popup at Generate Payment Link failed | lead=%s", lead_id)
         active_session = orchestrator.session_service.get_active_session_for_workflow(workflow)
         if active_session and await _payment_mode_switched(
             orchestrator, db, workflow, active_session, lead, lead_id
