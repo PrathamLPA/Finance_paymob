@@ -267,6 +267,9 @@ class Settings(BaseSettings):
     admissions_enabled: bool = False
     # Stop the payment follow-up before Deal Won while a course has missing details.
     admissions_hold_deal_won: bool = True
+    # Popup when an agent saves products on a lead. Off: the popup opens only when the
+    # lead is moved into Generate Payment Link.
+    admissions_popup_on_save: bool = False
     # Lead field the app fills when every course is complete (make it "required at
     # the Deal Won stage" in Bitrix). Empty = not written.
     bitrix_field_admission_status: str = ""

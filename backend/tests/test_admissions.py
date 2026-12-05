@@ -151,6 +151,7 @@ async def test_removed_course_keeps_its_details(db_session, admissions_on):
 
 # ── prompts after a product save ──────────────────────────────────────────────
 async def test_the_person_who_saved_gets_the_popup_once(db_session, admissions_on):
+    admissions_on.admissions_popup_on_save = True  # the on-save popup is opt-in now
     _products(303, (1420, "ACCA"))
     service = AdmissionService(db_session)
     queue = admission_push.subscribe(7)
@@ -187,6 +188,7 @@ async def test_integrations_and_people_outside_the_pilot_get_no_popup(db_session
 
 
 async def test_no_open_tab_sends_no_notification_for_new_courses(db_session, admissions_on):
+    admissions_on.admissions_popup_on_save = True  # the on-save popup is opt-in now
     bitrix = _products(307, (1420, "ACCA"))
     before = len(bitrix._mock_notifications)
     result = await AdmissionService(db_session).products_changed(307, 7)
@@ -367,6 +369,7 @@ def test_admin_can_switch_the_popup_and_set_the_pilot(client, db_session, monkey
 
 
 async def test_no_popup_on_a_lead_that_is_already_won_or_lost(db_session, admissions_on):
+    admissions_on.admissions_popup_on_save = True  # the on-save popup is opt-in now
     bitrix = _products(350, (1420, "ACCA"))
     bitrix.seed_lead(350, email="old@example.com", name="Old Lead", amount=Decimal("1000"))
     bitrix._mock_leads[350]["STATUS_ID"] = "CONVERTED"
@@ -410,3 +413,13 @@ async def test_a_release_that_fails_is_left_for_the_follow_up_retry(db_session, 
     assert problems
     db_session.refresh(txn)
     assert txn.post_state == "problem"  # the recovery loop picks this up and tries again
+
+
+async def test_saving_products_opens_no_popup_by_default(db_session, admissions_on):
+    """The popup opens at Generate Payment Link, not when courses are saved on the lead."""
+    admissions_on.admissions_popup_on_save = False
+    _products(910, (1420, "ACCA"))
+    service = AdmissionService(db_session)
+    result = await service.products_changed(910, actor_id=77)
+    assert result["status"] == "not_prompted"
+    assert result["reason"] == "popup_at_payment_link_only"

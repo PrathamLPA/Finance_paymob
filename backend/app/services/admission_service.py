@@ -365,6 +365,9 @@ class AdmissionService:
         missing = [c for c in view["courses"] if not c["complete"]]
         if not missing:
             return {"status": "complete", "lead_id": lead_id}
+        if not self.settings.admissions_popup_on_save:
+            # The popup belongs to Generate Payment Link (prompt_at_payment_link).
+            return {"status": "not_prompted", "lead_id": lead_id, "reason": "popup_at_payment_link_only"}
         if not self.may_prompt(actor_id):
             return {"status": "not_prompted", "lead_id": lead_id, "actor": actor_id}
         if state.last_prompt_sig == sig and state.last_prompt_user_id == actor_id:
