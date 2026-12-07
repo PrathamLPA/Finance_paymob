@@ -423,3 +423,70 @@ async def test_saving_products_opens_no_popup_by_default(db_session, admissions_
     result = await service.products_changed(910, actor_id=77)
     assert result["status"] == "not_prompted"
     assert result["reason"] == "popup_at_payment_link_only"
+
+
+# ── popup kept while the browser is not connected ─────────────────────────────
+def _at_payment_link(lead_id, user="7"):
+    bitrix = _products(lead_id, (1420, "ACCA"))
+    bitrix.seed_lead(lead_id, email="sam@example.com", name="Sam", amount=Decimal("1000"))
+    bitrix._mock_leads[lead_id].update(
+        {"STATUS_ID": get_settings().bitrix_lead_payment_stage_id, "MOVED_BY_ID": user}
+    )
+    return bitrix
+
+
+async def test_payment_link_popup_waits_for_the_browser_and_is_sent_once(db_session, admissions_on):
+    bitrix = _at_payment_link(320)
+    service = AdmissionService(db_session)
+    result = await service.prompt_at_payment_link(320, bitrix._mock_leads[320])
+    assert result["delivery"] == "held"
+
+    assert await b24_app._held_popups(8) == []  # only the person it was meant for
+    lines = await b24_app._held_popups(7)
+    assert len(lines) == 1 and '"lead_id":320' in lines[0] and lines[0].startswith("data: ")
+    assert await b24_app._held_popups(7) == []
+
+
+async def test_a_connected_stream_receives_the_kept_popup(db_session, admissions_on):
+    class _Request:
+        async def is_disconnected(self):
+            return False
+
+    bitrix = _at_payment_link(321)
+    await AdmissionService(db_session).prompt_at_payment_link(321, bitrix._mock_leads[321])
+    other = sessionmaker(bind=db_session.get_bind())()
+    response = await b24_app.stream(_Request(), db=other, user={"id": 7})
+    events = response.body_iterator
+    assert "connected" in await events.__anext__()
+    assert '"lead_id":321' in await events.__anext__()
+    await events.aclose()
+    assert admission_push.listening(7) is False
+
+
+@pytest.mark.parametrize("change", ["stage_left", "details_filled", "expired"])
+async def test_a_kept_popup_that_is_no_longer_needed_is_dropped(
+    db_session, admissions_on, monkeypatch, change
+):
+    bitrix = _at_payment_link(322)
+    service = AdmissionService(db_session)
+    if change == "expired":
+        monkeypatch.setattr(admission_push, "HOLD_SECONDS", -1)
+    await service.prompt_at_payment_link(322, bitrix._mock_leads[322])
+    if change == "stage_left":
+        bitrix._mock_leads[322]["STATUS_ID"] = "NEW"
+    if change == "details_filled":
+        await service.save(322, [{"key": "p:1420", "values": FULL}], user_id=7, user_name="Asha")
+
+    assert await service.held_prompts(7) == []
+    assert admission_push.held(7) == []
+
+
+async def test_only_the_newest_mover_keeps_the_popup(db_session, admissions_on):
+    bitrix = _at_payment_link(323)
+    service = AdmissionService(db_session)
+    await service.prompt_at_payment_link(323, bitrix._mock_leads[323])
+    queue = admission_push.subscribe(9)
+    bitrix._mock_leads[323]["MOVED_BY_ID"] = "9"
+    result = await service.prompt_at_payment_link(323, bitrix._mock_leads[323])
+    assert result["delivery"] == "popup" and not queue.empty()
+    assert admission_push.held(7) == []

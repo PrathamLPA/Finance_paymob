@@ -85,6 +85,10 @@ Do steps 1 to 6 off-hours, with Sabith present. Nothing changes in Bitrix until 
 - **Who saved.** Integrations that write to the lead are never prompted (users 1, 31,
   118620; `ADMISSIONS_SKIP_USER_IDS`).
   - If Bitrix does not say who saved, the app reads the lead once per save to find out.
+- **Browser not connected.** If a lead reaches Generate Payment Link while the agent's
+  Bitrix tab is not connected (page reload, deploy), the popup is kept for 5 minutes and
+  opens when the tab connects, only if the lead is still in that stage and details are
+  still missing. A backend restart forgets it.
 - **Removed courses.** A course taken off the lead keeps its details. They are listed at
   the bottom of the tab.
 - **Mobile.** The Bitrix mobile app is not supported in this version. The tab may show,

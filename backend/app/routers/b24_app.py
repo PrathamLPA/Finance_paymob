@@ -223,6 +223,23 @@ async def save_lead_admissions(
     return view
 
 
+async def _held_popups(user_id: int) -> list[str]:
+    """Stream lines for popups that waited for this agent's browser to connect."""
+    if not admission_push.held(user_id):
+        return []
+    from app.services.background_jobs import open_session
+
+    db = open_session()
+    try:
+        messages = await AdmissionService(db).held_prompts(user_id)
+    except Exception:  # noqa: BLE001 - the stream must stay up
+        logger.exception("Admissions: kept popups failed | user=%s", user_id)
+        return []
+    finally:
+        db.close()
+    return [f"data: {admission_push.encode(m)}\n\n" for m in messages]
+
+
 @router.get("/api/stream")
 async def stream(
     request: Request,
@@ -243,6 +260,8 @@ async def stream(
         started = time.monotonic()
         try:
             yield "retry: 15000\n: connected\n\n"
+            for line in await _held_popups(user["id"]):
+                yield line
             while time.monotonic() - started < STREAM_MAX_SECONDS:
                 if await request.is_disconnected():
                     break
@@ -250,6 +269,8 @@ async def stream(
                     message = await asyncio.wait_for(queue.get(), timeout=STREAM_PING_SECONDS)
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
+                    for line in await _held_popups(user["id"]):
+                        yield line
                     continue
                 yield f"data: {message}\n\n"
         finally:

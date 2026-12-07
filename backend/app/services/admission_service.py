@@ -419,8 +419,8 @@ class AdmissionService:
     async def prompt(
         self, lead_id: int, user_id: int, missing: list[dict[str, Any]], *, reason: str
     ) -> str:
-        """Open the popup in the agent's browser; if no tab is listening, send a Bitrix
-        notification that links to the lead."""
+        """Open the popup in the agent's browser. If no tab is listening, the Generate
+        Payment Link popup is kept for a few minutes; other prompts are not."""
         import uuid
 
         message = {
@@ -430,13 +430,44 @@ class AdmissionService:
             "reason": reason,
             "courses": [c["name"] for c in missing][:10],
         }
+        admission_push.drop_held(lead_id)
         if admission_push.publish(user_id, message):
             logger.info("Admissions: popup sent | lead=%s user=%s", lead_id, user_id)
             return "popup"
-        # Popup only, never a Bitrix notification. With no Bitrix tab open nothing is
-        # sent; the Admissions tab shows what is missing.
+        # Popup only, never a Bitrix notification; the Admissions tab shows what is missing.
+        if reason == "payment_link":
+            admission_push.hold(user_id, message)
+            logger.info(
+                "Admissions: no open Bitrix tab, popup kept for %ss | lead=%s user=%s",
+                admission_push.HOLD_SECONDS, lead_id, user_id,
+            )
+            return "held"
         logger.info("Admissions: no open Bitrix tab, no popup | lead=%s user=%s", lead_id, user_id)
         return "no_listener"
+
+    async def held_prompts(self, user_id: int) -> list[dict[str, Any]]:
+        """Popups kept while this agent was not connected, if they are still needed: the
+        lead is still at Generate Payment Link and a course still has missing details."""
+        ready = []
+        for message in admission_push.held(user_id):
+            lead_id = int(message["lead_id"])
+            try:
+                lead = await self.bitrix.get_lead(lead_id)
+                missing = []
+                if str(lead.get("STATUS_ID") or "") == self.settings.bitrix_lead_payment_stage_id:
+                    view = await self.lead_view(lead_id)
+                    missing = [c for c in view["courses"] if not c["complete"]]
+            except Exception:  # noqa: BLE001 - kept, and tried again at the next ping
+                logger.warning("Admissions: could not check kept popup | lead=%s", lead_id, exc_info=True)
+                continue
+            if not admission_push.take_held(user_id, message):
+                continue
+            if not missing:
+                logger.info("Admissions: kept popup no longer needed | lead=%s user=%s", lead_id, user_id)
+                continue
+            logger.info("Admissions: popup sent after reconnect | lead=%s user=%s", lead_id, user_id)
+            ready.append({**message, "courses": [c["name"] for c in missing][:10]})
+        return ready
 
     # ── Deal Won hold ─────────────────────────────────────────────────────────
     async def hold_if_incomplete(self, lead_id: int) -> bool:
