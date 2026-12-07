@@ -258,3 +258,47 @@ def test_a_changed_pending_approval_is_replaced_not_reused(db_session):
     assert first.status == STATUS_SUPERSEDED
     pending = db_session.query(PriceApproval).filter_by(bitrix_lead_id=643, status=STATUS_PENDING).all()
     assert [a.id for a in pending] == [second.id]
+
+
+def test_instalments_that_do_not_add_up_are_held_before_approval(client, db_session):
+    from app.models.price_approval import PriceApproval
+
+    settings = get_settings()
+    bitrix = _ready_lead(644)
+    lead = bitrix._mock_leads[644]
+    lead[settings.bitrix_field_installment_3] = "500"  # 1000 + 1000 + 500 against 3000
+    lead["STATUS_ID"] = settings.bitrix_lead_payment_stage_id
+
+    result = _robot(client, 644)
+
+    assert result["status"] == "not_ready", result
+    assert any("total 2500.00 but payable total is 3000.00" in p for p in result["problems"])
+    assert db_session.query(PriceApproval).filter_by(bitrix_lead_id=644).count() == 0
+
+
+def test_the_agent_is_told_after_approval_only_when_switched_on(db_session):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.services import approval_notice
+    from app.services.workflow_orchestrator import WorkflowOrchestrator
+
+    bitrix = get_bitrix_client()
+    bitrix.seed_user(88, email="agent@test.com", name="Agent", department_ids=[5])
+    approval = SimpleNamespace(
+        bitrix_lead_id=645, total_payable="3000.00", currency="AED",
+        lines_payload={"approval_kinds": ["installment"]},
+    )
+    lead = {"ASSIGNED_BY_ID": "88", "TITLE": "Sam"}
+    orchestrator = WorkflowOrchestrator(db_session)
+    before = len(bitrix._mock_notifications)
+
+    assert asyncio.run(approval_notice.notify_approved(orchestrator, approval, lead))["status"] == "off"
+    assert len(bitrix._mock_notifications) == before
+
+    approval_notice.set_on(db_session, True, None)
+    result = asyncio.run(approval_notice.notify_approved(orchestrator, approval, lead))
+
+    assert result["status"] == "sent" and result["bitrix"] is True
+    sent = bitrix._mock_notifications[-1]
+    assert sent["user_id"] == 88 and "approved installment for Sam" in sent["message"]

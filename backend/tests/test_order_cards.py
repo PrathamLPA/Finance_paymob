@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
+from app.models.lead_split import LeadSplit
 from app.models.workflow_card import WorkflowCard
 from app.services.crosssell_split import CrossSellSplit
 from app.services.order_cards import NotReady, OrderCards
@@ -60,7 +61,8 @@ async def test_the_order_finance_card_carries_the_whole_order(db_session, split_
     assert "Order of 3 courses" in note and "CMA" in note and "Excel" in note
     for n in (2, 4):                                    # Balance Due, General: whole order too
         assert bitrix._mock_deals[sales_id + n]["OPPORTUNITY"] == "10000.00"
-    assert PAID_DEAL not in bitrix._mock_deals[sales_id + 3]  # Current Revenue: one payment only
+    assert bitrix._mock_deals[sales_id + 3][PAID_DEAL] == "5000.00"  # Current Revenue: this payment
+    assert bitrix._mock_deals[sales_id][PAID_DEAL] == "3000.00"      # parent Sales: its own course
 
     kinds = sorted(c.kind for c in db_session.scalars(
         select(WorkflowCard).where(WorkflowCard.lead_id == 801)).all())
@@ -102,10 +104,8 @@ async def test_later_instalments_reach_every_card_the_right_way(db_session, spli
     deals = bitrix._mock_deals
     assert deals[sales_id + 1][PAID_DEAL] == "8000.00"         # Finance: the whole order
     assert deals[sales_id + 2][PAID_DEAL] == "8000.00"         # Balance Due: the whole order
-    assert deals[sales_id][PAID_DEAL] == "8000.00"             # parent Sales drives the order
+    assert deals[sales_id][PAID_DEAL] == "4800.00"             # 8000 x 6000 / 10000
     from sqlalchemy import select
-
-    from app.models.lead_split import LeadSplit
 
     cma_lead = db_session.scalar(
         select(LeadSplit.child_lead_id).where(LeadSplit.course_name == "CMA")
@@ -115,7 +115,7 @@ async def test_later_instalments_reach_every_card_the_right_way(db_session, spli
         if str(d.get("LEAD_ID")) == str(cma_lead) and d.get("CATEGORY_ID") == "16"
     )
     assert cma[PAID_DEAL] == "2800.00"                         # 8000 x 3500 / 10000
-    assert PAID_DEAL not in deals[sales_id + 3]                # Current Revenue untouched
+    assert deals[sales_id + 3][PAID_DEAL] == "5000.00"         # Current Revenue untouched
 
 
 def test_not_split_orders_are_left_alone(db_session, split_ready):
@@ -125,3 +125,44 @@ def test_not_split_orders_are_left_alone(db_session, split_ready):
     workflow = _workflow(db_session, 804)
     assert asyncio.run(OrderCards(db_session).complete(workflow))["status"] == "not_split"
     assert TOTAL and PAID
+
+
+async def test_cards_made_long_after_the_payment_are_still_completed(db_session, split_ready):
+    """Deal Won can come days later (required fields still empty), after the first
+    six-minute attempts have given up: the recovery pass finishes the Finance card."""
+    bitrix = _lead(805)
+    workflow = _workflow(db_session, 805)
+    await CrossSellSplit(db_session).split(workflow, fire_trigger=True)
+    service = OrderCards(db_session)
+    assert service.unfinished_parents() == [805]
+    assert await service.catch_up(805) is False                 # no cards yet: nothing to do
+
+    sales_id = _robots(bitrix, 805)                             # the lead is moved to Deal Won
+    assert await service.catch_up(805) is True
+
+    finance = bitrix._mock_deals[sales_id + 1]
+    assert finance["OPPORTUNITY"] == "10000.00"
+    assert [r["productName"] for r in bitrix._mock_product_rows[("D", sales_id + 1)]] == ["ACCA", "CMA", "Excel"]
+    assert service.unfinished_parents() == []                   # not revisited again
+
+
+async def test_the_money_cards_carry_every_courses_admission_costs(db_session, split_ready):
+    from app.models.lead_admission import LeadAdmission
+    from app.services.admission_service import product_key
+
+    split_ready.admissions_enabled = True
+    bitrix = _lead(806)
+    workflow = _workflow(db_session, 806)
+    for row, cost in zip(bitrix._mock_product_rows[("L", 806)], ("100", "200", "50")):
+        db_session.add(LeadAdmission(
+            lead_id=806, product_key=product_key(row), product_name=row["productName"],
+            values={"training_cost": cost},
+        ))
+    db_session.commit()
+    await CrossSellSplit(db_session).split(workflow, fire_trigger=True)
+
+    details = await OrderCards(db_session)._order_details(
+        806, db_session.scalars(select(LeadSplit).where(LeadSplit.parent_lead_id == 806)).all(), "AED"
+    )
+
+    assert any(str(value).startswith("350") for value in details.values()), details

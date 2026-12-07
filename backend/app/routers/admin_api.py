@@ -688,6 +688,32 @@ def put_am_updates(
     )
 
 
+class ApprovalNotifyBody(BaseModel):
+    enabled: bool
+
+
+@router.get("/approval-notify")
+def get_approval_notify(
+    db: Session = Depends(get_db),
+    _admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    """Whether the responsible sales agent is told when the manager approves."""
+    from app.services import approval_notice
+
+    return {"enabled": approval_notice.is_on(db)}
+
+
+@router.put("/approval-notify")
+def put_approval_notify(
+    body: ApprovalNotifyBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services import approval_notice
+
+    return approval_notice.set_on(db, body.enabled, admin.id)
+
+
 class CrossSellBody(BaseModel):
     enabled: bool
 

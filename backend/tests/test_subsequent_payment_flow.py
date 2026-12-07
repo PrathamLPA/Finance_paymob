@@ -115,4 +115,4 @@ def test_finance_deal_trigger_creates_new_session(client, seed_lead, db_session)
 
     bitrix = get_bitrix_client()
     deal = bitrix._mock_deals.get(finance_deal_id) or {}
-    assert deal.get(get_settings().bitrix_field_payment_link) == webhook.json()["payment_url"]
+    assert deal.get(get_settings().bitrix_field_deal_payment_link) == webhook.json()["payment_url"]

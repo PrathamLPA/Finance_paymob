@@ -363,6 +363,12 @@ class WorkflowOrchestrator:
         if not isinstance(deal, dict):
             deal = {}
 
+        # A cross-sell lead's card: the money is the parent order's, but the card must
+        # never be remembered as the order's Sales or Finance card.
+        parent_workflow = await self._parent_order_of_card(deal_id, deal)
+        if parent_workflow is not None:
+            return parent_workflow, deal
+
         workflow = (
             self.get_workflow_by_finance_deal(deal_id)
             or self.get_workflow_by_sales_deal(deal_id)
@@ -444,6 +450,27 @@ class WorkflowOrchestrator:
             )
 
         return workflow, deal
+
+    async def _parent_order_of_card(self, deal_id: int, deal: dict) -> CustomerWorkflow | None:
+        """The parent's order when this deal belongs to a cross-sell lead, else None."""
+        from app.integrations.bitrix import (
+            lead_id_from_deal_fields,
+            original_deal_id_from_deal_fields,
+        )
+        from app.models.lead_split import LeadSplit
+        from app.services.split_amounts import parent_of
+
+        if self.db.scalars(select(LeadSplit.id).limit(1)).first() is None:
+            return None
+        lead_id = lead_id_from_deal_fields(deal)
+        if not lead_id:
+            original = original_deal_id_from_deal_fields(
+                deal, self.settings.bitrix_field_original_deal_id
+            )
+            if original and original != deal_id:
+                lead_id = await self._lead_id_from_sales_deal(original)
+        parent = parent_of(self.db, lead_id)
+        return self.get_workflow_by_lead(parent) if parent else None
 
     async def _lead_id_from_sales_deal(self, sales_deal_id: int) -> int:
         from app.integrations.bitrix import lead_id_from_deal_fields
@@ -562,18 +589,23 @@ class WorkflowOrchestrator:
         """
         from app.integrations.bitrix import extract_amount
 
+        from app.services.split_amounts import is_split_order
+
+        # A split order's Sales cards hold one course's share each, so the app's own
+        # figures are the order's and nothing is taken back from a card.
+        split = is_split_order(self.db, workflow)
         total = extract_amount(
             deal,
             fallback_field=self.settings.bitrix_field_lead_total_amount
             or self.settings.bitrix_field_total_amount,
         )
-        if total > 0:
+        if total > 0 and not split:
             workflow.total_amount = total
 
         paid_raw = deal.get(self.settings.bitrix_field_amount_paid) or deal.get(
             self.settings.bitrix_field_complete_paid_amount
         )
-        if paid_raw not in (None, "", [], {}):
+        if paid_raw not in (None, "", [], {}) and not split:
             try:
                 from decimal import Decimal
 
@@ -605,8 +637,13 @@ class WorkflowOrchestrator:
         workflow: CustomerWorkflow,
         lead: dict | None = None,
     ) -> CustomerWorkflow:
+        from app.services.split_amounts import is_split_order, order_view
+
         lead = lead or await self.bitrix.get_lead(workflow.bitrix_lead_id)
-        workflow.total_amount = self.bitrix.extract_lead_amount(lead)
+        # After a split the parent lead holds only its own course: the order's total
+        # stays the stored one.
+        if not is_split_order(self.db, workflow):
+            workflow.total_amount = self.bitrix.extract_lead_amount(lead)
         email, name = await self.bitrix.resolve_customer_details(lead)
         previous_email = (workflow.customer_email or "").strip().lower()
         invalid_email_noted = False
@@ -654,7 +691,7 @@ class WorkflowOrchestrator:
                     )
         workflow.currency = lead.get("CURRENCY_ID") or self.settings.default_currency
         workflow.bitrix_lead_stage_id = lead.get("STATUS_ID")
-        workflow.bitrix_lead_payload = lead
+        workflow.bitrix_lead_payload = order_view(self.db, self.settings, workflow, lead)
         workflow.lead_synced_at = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(workflow)
@@ -1336,6 +1373,9 @@ class WorkflowOrchestrator:
         workflow = self.get_or_create_workflow(approval.bitrix_lead_id)
         lead = await self.bitrix.get_lead(approval.bitrix_lead_id)
         await self.sync_workflow_from_lead(workflow, lead)
+        from app.services import approval_notice
+
+        await approval_notice.notify_approved(self, approval, lead)
 
         payload = dict(approval.lines_payload or {})
         lines_raw = list(payload.get("lines") or [])
@@ -2018,8 +2058,10 @@ class WorkflowOrchestrator:
             try:
                 fresh = await self.bitrix.get_lead(workflow.bitrix_lead_id)
                 if fresh:
-                    lead = fresh
-                    workflow.bitrix_lead_payload = fresh
+                    from app.services.split_amounts import order_view
+
+                    lead = order_view(self.db, self.settings, workflow, fresh)
+                    workflow.bitrix_lead_payload = lead
                     self.db.commit()
             except Exception:
                 logger.exception(
@@ -2443,6 +2485,19 @@ class WorkflowOrchestrator:
                 "Failed to apply payment threshold for lead %s",
                 workflow.bitrix_lead_id,
             )
+
+        # A split order: every course's lead and Sales card shows its share of this payment.
+        if not dev_simulate:
+            from app.services.split_amounts import is_split_order, write_course_shares
+
+            if is_split_order(self.db, workflow):
+                try:
+                    await write_course_shares(self.db, self.settings, self.bitrix, workflow)
+                except Exception:
+                    self._problem("Each course's share was not updated in Bitrix")
+                    logger.exception(
+                        "Course shares not written | lead=%s", workflow.bitrix_lead_id
+                    )
 
         self.db.commit()
         if not dev_simulate:
@@ -2959,7 +3014,14 @@ class WorkflowOrchestrator:
             }
 
         workflow, _ = await self.resolve_workflow_for_bitrix_deal(sales_deal_id)
-        if workflow.sales_deal_id != sales_deal_id:
+        # A cross-sell Sales card: its Ops card is made from its own lead.
+        from app.integrations.bitrix import lead_id_from_deal_fields
+        from app.services.split_amounts import parent_of
+
+        card_lead = lead_id_from_deal_fields(sales)
+        if not parent_of(self.db, card_lead):
+            card_lead = None
+        if card_lead is None and workflow.sales_deal_id != sales_deal_id:
             workflow.sales_deal_id = sales_deal_id
             self.db.commit()
             self.db.refresh(workflow)
@@ -2999,7 +3061,9 @@ class WorkflowOrchestrator:
         if workflow.first_payment_at:
             context["installment_1_date"] = workflow.first_payment_at.date().isoformat()
 
-        await self._split_b2c_ops_for_sales(workflow, sales_deal_id, context=context)
+        await self._split_b2c_ops_for_sales(
+            workflow, sales_deal_id, context=context, card_lead=card_lead
+        )
         self.db.refresh(workflow)
         if not (workflow.b2c_deal_ids or workflow.b2c_deal_id):
             return {
@@ -3022,6 +3086,7 @@ class WorkflowOrchestrator:
         sales_id: int,
         *,
         context: dict[str, Any] | None = None,
+        card_lead: int | None = None,
     ) -> None:
         """One B2C Ops card per Sales course unit (qty expands). Fail-soft."""
         if not self.settings.bitrix_backend_b2c_ops_split:
@@ -3051,6 +3116,7 @@ class WorkflowOrchestrator:
             return
 
         context = context or self._student_context_from_workflow(workflow)
+        source_lead = card_lead or workflow.bitrix_lead_id
         try:
             assignee_user_ids: list[int] | None = None
             # Prefer course → Handiling Department among B2C - Student Support users.
@@ -3064,7 +3130,7 @@ class WorkflowOrchestrator:
                 if not rows:
                     try:
                         rows = await self.bitrix.list_product_rows(
-                            owner_type="L", owner_id=workflow.bitrix_lead_id
+                            owner_type="L", owner_id=source_lead
                         )
                     except Exception:
                         rows = []
@@ -3128,7 +3194,7 @@ class WorkflowOrchestrator:
                     if not rows:
                         try:
                             rows = await self.bitrix.list_product_rows(
-                                owner_type="L", owner_id=workflow.bitrix_lead_id
+                                owner_type="L", owner_id=source_lead
                             )
                         except Exception:
                             rows = []
@@ -3158,7 +3224,7 @@ class WorkflowOrchestrator:
             from app.services.admission_service import AdmissionService
 
             admissions = AdmissionService(self.db, self.settings, self.bitrix)
-            lead_for_ops = workflow.bitrix_lead_id
+            lead_for_ops = source_lead
             currency_for_ops = workflow.currency or self.settings.default_currency or "AED"
 
             async def admission_fields_for(products: list[dict[str, Any]]) -> dict[str, Any]:
@@ -3168,7 +3234,7 @@ class WorkflowOrchestrator:
 
             b2c_ids = await self.bitrix.create_b2c_ops_deals_from_sales(
                 sales_deal_id=sales_id,
-                lead_id=workflow.bitrix_lead_id,
+                lead_id=source_lead,
                 context=context,
                 assignee_user_ids=assignee_user_ids,
                 extra_fields_for=admission_fields_for,

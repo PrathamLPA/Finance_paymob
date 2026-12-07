@@ -129,15 +129,14 @@ class CustomerWorkflow(Base):
     def deal_share(self, deal_id: int) -> Decimal:
         """Part of the order a card stands for: a course's Sales or Ops card shows its own
         share (course price / all course prices); every other card shows the whole order."""
-        # "sales_main" is the Sales card of a split order's parent lead: it carries the
-        # whole order (it drives Finance and the instalment webhooks) but counts as one
-        # course when the shares are worked out.
+        # "sales_main" is the Sales card of a split order's parent lead: like every other
+        # course's Sales card it shows that course's share.
         per_course = [
             c for c in self.cards or [] if c.kind in ("sales", "sales_main") and c.amount is not None
         ]
         total = sum((Decimal(c.amount) for c in per_course), Decimal("0"))
         for card in self.cards or []:
-            if card.bitrix_deal_id == int(deal_id) and card.kind in ("sales", "ops"):
+            if card.bitrix_deal_id == int(deal_id) and card.kind in ("sales", "sales_main", "ops"):
                 if total > 0 and card.amount is not None:
                     return Decimal(card.amount) / total
         return Decimal("1")

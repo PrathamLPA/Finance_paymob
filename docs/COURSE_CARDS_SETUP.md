@@ -101,8 +101,6 @@ reaches Deal Won (every course has its admission details):
 
 ## Not covered yet
 
-- **Later instalments** are recorded on the parent lead's cards. The cross-sell leads' cards
-  keep the first payment's share.
 - **Emails, calls and other activities** stay on the parent. Only timeline comments and
   their files are copied.
 
@@ -116,9 +114,10 @@ reaches Deal Won (every course has its admission details):
 | AM | 1 per student | robots + bitrix-cleanup |
 | Finance, Balance Due, Current Revenue, General | **1 per order** | robots (parent's Sales only) + our app completes them |
 
-- **Parent lead.** It keeps the **whole order's** payment fields. Finance, dues and
-  instalments are per order and are driven by the parent's Sales card. Each cross-sell lead
-  carries its course's share.
+- **Amounts.** Every lead, the parent included, and every Sales card shows **its own
+  course's share** of the total, of each instalment and of what is paid. The shares add up to
+  the cent. Finance, Balance Due and General show the **whole order**; the app keeps the
+  order's own figures and never reads them back from the parent lead.
 - **Robot conditions.** The copies no longer have "Cross-sell -" in their name, so change the
   condition from *Name doesn't include "Cross-sell -"* to **Source is not "Cross Sell"**
   (the deal keeps the lead's source) on:
@@ -130,12 +129,23 @@ reaches Deal Won (every course has its admission details):
 - **Completing the order's cards.** After the parent is triggered, the app waits for the
   robots (up to about 6 minutes) and then fills the order's Finance, Balance Due, Current
   Revenue and General cards:
-  - every course as a product row, and the order total;
-  - the payment summary (not on Current Revenue, which records one payment);
+  - every course as a product row, the order total and the order's instalments;
+  - the payment summary (on Current Revenue only once: it records one payment);
+  - the parent lead's Payment Proof and Invoice, where a card has none. A Finance card still
+    in **Invoice** because the proof was missing is moved to **50% payment done** (or
+    **Eligible for completion** when fully paid);
   - fields that reached the Sales card late;
   - a note on Finance listing every course with its lead and Sales card.
 
   To re-run it by hand: `POST /api/staff/admin/crosssell/<lead id>/complete`.
-- **Later instalments.** Finance, Balance Due, General and the parent's Sales card get the
-  whole order. Each cross-sell Sales card gets its course's share. Current Revenue cards are
-  left to the robots.
+- **Later instalments.** Finance, Balance Due and General get the whole order. Every lead
+  and Sales card gets its course's share. Current Revenue cards are left to the robots.
+- **What tells the app a card is there.** The Sales pipeline's *Deal Closed* stage already
+  has an outbound webhook to `/webhooks/bitrix24`, below the copy rules. From that call the
+  app gives the Sales card and the order's money cards the lead's Payment Proof and Invoice
+  (single-course orders too) and fills a split order's totals, retrying for about six
+  minutes. **No new robot is needed.** Keep that webhook below the copy rules.
+  (`/webhooks/bitrix24/finance-card?deal_id={{ID}}` exists for a Finance-pipeline robot if
+  that webhook is ever removed.)
+- **Source condition.** *Copy deal -> Finance* already has **Source is not "Cross Sell"**.
+  *Copy to Balance Due* and *Copy to Current Revenue* need the same condition.

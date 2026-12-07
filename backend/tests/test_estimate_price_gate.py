@@ -45,7 +45,8 @@ def test_evaluate_price_gate_passes_at_or_above_min():
     result = evaluate_price_gate(rows, catalog)
     assert result.ok is True
     assert result.total_payable == Decimal("6300.00")
-    assert result.tax_total == Decimal("300.00")
+    assert result.vat_total == Decimal("300.00")  # inside the price
+    assert result.tax_total == Decimal("0.00")    # nothing added on top
     assert result.subtotal == Decimal("6000.00")
 
 

@@ -181,6 +181,8 @@ function SettingsPage() {
 
       <AmUpdatesCard />
 
+      <ApprovalNotifyCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Clear {live ? "production" : "test"} payment data</CardTitle>
@@ -696,6 +698,72 @@ function AmUpdatesCard() {
             </div>
           );
         })}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ApprovalNotifyCard() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<{ enabled: boolean }>("/api/staff/admin/approval-notify")
+      .then((res) => setEnabled(res.enabled))
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, []);
+
+  async function toggle(next: boolean) {
+    setBusy(true);
+    setError("");
+    const previous = enabled;
+    setEnabled(next);
+    try {
+      const res = await api<{ enabled: boolean }>("/api/staff/admin/approval-notify", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: next }),
+      });
+      setEnabled(res.enabled);
+    } catch (err) {
+      setEnabled(previous);
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const on = Boolean(enabled);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Tell the sales agent when the manager approves</CardTitle>
+        <CardDescription>
+          When a manager approves a price or instalment request, the lead&apos;s responsible person
+          gets a Bitrix notification and an email with the lead and the approved total.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm font-medium text-stone-900">
+            Approval notice: {enabled === null ? "Loading..." : on ? "On" : "Off"}
+          </p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label="Tell the sales agent when the manager approves"
+            disabled={busy || enabled === null}
+            onClick={() => toggle(!on)}
+            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+              on ? "bg-teal-800" : "bg-stone-300"
+            }`}
+          >
+            <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
+          </button>
+        </div>
       </CardContent>
     </Card>
   );

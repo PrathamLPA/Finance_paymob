@@ -143,6 +143,12 @@ class Settings(BaseSettings):
     bitrix_field_deal_department_training: str = "UF_CRM_6846B9D5047AA"
     bitrix_field_deal_payment_proof: str = "UF_CRM_69D39E301706D"
     bitrix_field_deal_invoice_file: str = "UF_CRM_6AA53B07592D7"
+    # Finance pipeline: its "Invoice" stage only moves a card on when it arrives with
+    # Payment Proof. When the app adds the proof afterwards it moves the card itself.
+    # Leave the Invoice stage empty to never move cards.
+    bitrix_finance_invoice_stage_id: str = "C44:PREPAYMENT_INVOIC"
+    bitrix_finance_partial_paid_stage_id: str = "C44:EXECUTING"
+    bitrix_finance_fully_paid_stage_id: str = "C44:UC_STCTHZ"
     # Lead enum ID → Deal enum ID (same labels, different list IDs per entity)
     bitrix_deal_installment_count_enum_map: str = "5826:6002,5828:6004,5830:6006,5832:6008"
     bitrix_deal_payment_1_mode_enum_map: str = (

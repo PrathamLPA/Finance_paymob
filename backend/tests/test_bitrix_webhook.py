@@ -75,7 +75,7 @@ def test_form_encoded_deal_update_generates_link(client, seed_lead, db_session):
     body = response.json()
     assert body["status"] == "processed"
     assert body["deal_id"] == deal_id
-    assert bitrix._mock_deals[deal_id][settings.bitrix_field_payment_link] == body["payment_url"]
+    assert bitrix._mock_deals[deal_id][settings.bitrix_field_deal_payment_link] == body["payment_url"]
 
 
 def test_deal_update_in_other_stage_is_ignored(client, seed_lead, db_session):

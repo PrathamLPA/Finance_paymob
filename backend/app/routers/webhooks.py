@@ -509,6 +509,35 @@ async def bitrix24_installment_due(
     return result
 
 
+@router.post("/bitrix24/finance-card")
+async def bitrix24_finance_card(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Outbound webhook robot on the Finance pipeline's first stage: fill the new card.
+
+        {PUBLIC_BASE_URL}/webhooks/bitrix24/finance-card?deal_id={{ID}}&token={BITRIX_WEBHOOK_SECRET}
+    """
+    from app.services.order_cards import finance_card_arrived
+
+    payload = await _read_payload(request)
+    _authorize(request, payload)
+    raw = request.query_params.get("deal_id") or payload.get("deal_id")
+    try:
+        deal_id = int(raw)
+    except (TypeError, ValueError):
+        deal_id = _extract_deal_id(payload)
+    if not deal_id:
+        return {"status": "ignored", "reason": "missing_deal_id"}
+    try:
+        result = await finance_card_arrived(db, deal_id)
+    except Exception:
+        logger.exception("Bitrix finance-card webhook failed | deal=%s", deal_id)
+        raise HTTPException(status_code=500, detail="Finance card processing failed")
+    logger.info("Bitrix finance-card webhook | deal=%s result=%s", deal_id, result)
+    return result
+
+
 @router.post("/bitrix24")
 async def bitrix24_webhook(
     request: Request,
@@ -822,6 +851,12 @@ async def bitrix24_webhook(
         # Bitrix-owned Lead→Sales: Sales pipeline outbound → create B2C Ops cards.
         sales_pipeline = str(settings.bitrix_sales_pipeline_id or "").strip()
         deal_category = str((deal or {}).get("CATEGORY_ID") or "").strip()
+        if sales_pipeline and deal_category == sales_pipeline:
+            # A new Sales card: give it and the order's money cards what the copy
+            # robots do not (Invoice, a missing Payment Proof, a split order's totals).
+            from app.services.order_cards import schedule_sales_card_fill
+
+            schedule_sales_card_fill(deal_id)
         if (
             settings.bitrix_backend_b2c_ops_split
             and sales_pipeline
@@ -863,7 +898,10 @@ async def bitrix24_webhook(
             return {"status": "ignored", "reason": "not_generate_link_stage", "stage_id": stage_id}
 
         # ONCRMDEALUPDATE also fires for our own payment-link write; don't loop.
-        existing_link = deal.get(settings.bitrix_field_payment_link)
+        # The link is written to the deal's own field (set_deal_payment_link).
+        existing_link = deal.get(
+            settings.bitrix_field_deal_payment_link or settings.bitrix_field_payment_link
+        ) or deal.get(settings.bitrix_field_payment_link)
         if existing_link:
             try:
                 workflow, _ = await orchestrator.resolve_workflow_for_bitrix_deal(deal_id)

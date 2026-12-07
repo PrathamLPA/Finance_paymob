@@ -176,8 +176,9 @@ class ReminderService:
             try:
                 fresh = await self.bitrix.get_lead(workflow.bitrix_lead_id)
                 if fresh:
-                    lead = fresh
                     await orchestrator.sync_workflow_from_lead(workflow, lead=fresh)
+                    # A split order: the whole order's amounts, not the parent's share.
+                    lead = workflow.bitrix_lead_payload
             except Exception:
                 logger.exception(
                     "Could not refresh Bitrix lead %s for reminder", workflow.bitrix_lead_id
@@ -476,8 +477,9 @@ class ReminderService:
         try:
             fresh = await self.bitrix.get_lead(workflow.bitrix_lead_id)
             if fresh:
-                lead = fresh
                 await orchestrator.sync_workflow_from_lead(workflow, lead=fresh)
+                # A split order: the whole order's amounts, not the parent's share.
+                lead = workflow.bitrix_lead_payload
         except Exception:
             logger.exception(
                 "Could not refresh Bitrix lead %s for installment-due deal %s",

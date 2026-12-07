@@ -877,6 +877,21 @@ def _product_row_unit_price(row: dict[str, Any]) -> str | None:
         return str(raw).split("|")[0].strip() or None
 
 
+def _lead_deal_file_pairs(settings: Settings) -> list[tuple[str, str, bool, str]]:
+    """(lead field, deal field, takes several files, name) of the files a deal needs."""
+    pairs = [
+        (settings.bitrix_field_complete_payment_proof, settings.bitrix_field_deal_payment_proof,
+         False, "Payment Proof"),
+        (settings.bitrix_field_lead_invoice_file, settings.bitrix_field_deal_invoice_file,
+         True, "Invoice"),
+    ]
+    return [
+        (lead.strip(), deal.strip(), multiple, label)
+        for lead, deal, multiple, label in pairs
+        if (lead or "").strip() and (deal or "").strip()
+    ]
+
+
 def payment_field_codes(settings: Settings) -> list[str]:
     """Lead UF codes that belong on the PAYMENT INFO card (source for deal copy)."""
     codes = [
@@ -2110,6 +2125,16 @@ class MockBitrixClient:
             deal_id,
         )
         return len(fields)
+
+    async def copy_missing_lead_files_to_deal(self, lead_id: int, deal_id: int) -> list[str]:
+        lead = await self.get_lead(lead_id)
+        deal = self._mock_deals.setdefault(deal_id, {"ID": deal_id})
+        added: list[str] = []
+        for lead_code, deal_code, _multiple, label in _lead_deal_file_pairs(self.settings):
+            if lead.get(lead_code) and not deal.get(deal_code):
+                deal[deal_code] = lead[lead_code]
+                added.append(label)
+        return added
 
     async def get_user(self, user_id: int) -> dict[str, Any] | None:
         return self._mock_users.get(user_id)
@@ -4180,30 +4205,29 @@ class RealBitrixClient:
         files_copied = await self._copy_lead_file_fields_to_deal(lead, deal_id)
         return copied + files_copied
 
+    async def copy_missing_lead_files_to_deal(self, lead_id: int, deal_id: int) -> list[str]:
+        """Put the lead's Payment Proof / Invoice on a deal that has none. Returns what was added."""
+        lead = await self.get_lead(lead_id)
+        deal = await self.get_deal(deal_id)
+        added: list[str] = []
+        for lead_code, deal_code, multiple, label in _lead_deal_file_pairs(self.settings):
+            if _is_blank(lead.get(lead_code)) or not _is_blank(deal.get(deal_code)):
+                continue
+            try:
+                if await self._reupload_lead_files_to_deal_field(
+                    deal_id, deal_code, lead.get(lead_code), multiple=multiple, label=label
+                ):
+                    added.append(label)
+            except Exception:
+                logger.exception("Failed adding %s to deal %s from lead %s", label, deal_id, lead_id)
+        return added
+
     async def _copy_lead_file_fields_to_deal(
         self, lead: dict[str, Any], deal_id: int
     ) -> int:
         """Re-upload lead file UFs onto matching deal file UFs (Bitrix file IDs are not shareable)."""
-        pairs = [
-            (
-                self.settings.bitrix_field_complete_payment_proof,
-                self.settings.bitrix_field_deal_payment_proof,
-                False,
-                "Payment Proof",
-            ),
-            (
-                self.settings.bitrix_field_lead_invoice_file,
-                self.settings.bitrix_field_deal_invoice_file,
-                True,
-                "Invoice",
-            ),
-        ]
         copied = 0
-        for lead_code, deal_code, multiple, label in pairs:
-            lead_code = (lead_code or "").strip()
-            deal_code = (deal_code or "").strip()
-            if not lead_code or not deal_code:
-                continue
+        for lead_code, deal_code, multiple, label in _lead_deal_file_pairs(self.settings):
             raw = lead.get(lead_code)
             if _is_blank(raw):
                 continue

@@ -226,6 +226,11 @@ async def recovery_loop(settings, *, first_delay: float = 20.0, every: float = 1
             resumed = await recover_unfinished(settings)
             if resumed:
                 logger.info("Recovered %s unfinished payment follow-up(s)", resumed)
+            from app.services.order_cards import complete_pending
+
+            completed = await complete_pending()
+            if completed:
+                logger.info("Completed the cards of %s split order(s)", completed)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

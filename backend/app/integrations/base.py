@@ -243,6 +243,8 @@ class BitrixIntegration(Protocol):
 
     async def copy_lead_products_to_deal(self, lead_id: int, deal_id: int) -> int: ...
 
+    async def copy_missing_lead_files_to_deal(self, lead_id: int, deal_id: int) -> list[str]: ...
+
     async def copy_lead_payment_fields_to_deal(
         self,
         lead_id: int,

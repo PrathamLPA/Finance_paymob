@@ -216,8 +216,8 @@ async def test_approved_plan_keeps_installment_1_when_its_date_is_still_blank(
     bitrix._mock_leads[722].update(
         {
             settings.bitrix_field_installment_count: "2",
-            settings.bitrix_field_installment_1: "25000",
-            settings.bitrix_field_installment_2: "25000",
+            settings.bitrix_field_installment_1: "26250",
+            settings.bitrix_field_installment_2: "26250",
             settings.bitrix_field_installment_2_due_date: "2026-12-05",
         }
     )
@@ -238,7 +238,7 @@ async def test_approved_plan_keeps_installment_1_when_its_date_is_still_blank(
 
     assert session.installment_number == 1
     assert session.charge_source == "installment_1"
-    assert session.charge_amount == Decimal("25000.00")
+    assert session.charge_amount == Decimal("26250.00")
     plan = sorted(session.workflow.installments, key=lambda r: r.installment_number)
     assert [r.installment_number for r in plan] == [1, 2]
 

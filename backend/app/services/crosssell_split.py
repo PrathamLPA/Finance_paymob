@@ -14,10 +14,10 @@ details), and the switch in Settings is on:
   * each cross-sell lead goes through the same Bitrix trigger as the parent, so the robots
     make its cards exactly as they do for any paid lead.
 
-The parent keeps the whole order's payment fields: Finance, Balance Due, Current Revenue
-and the instalment webhooks run per order, from the parent's Sales card (the robots skip
-the cross-sell Sales cards for those). Every new lead carries its split key; a retry
-finds it instead of making another.
+The parent's payment fields become its own course's share too (see ``split_amounts``); the
+app keeps the whole order and puts it on the one Finance, Balance Due and General card,
+which the robots make from the parent's Sales card (they skip the cross-sell Sales cards).
+Every new lead carries its split key; a retry finds it instead of making another.
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ from app.models.app_setting import AppSetting
 from app.models.customer_workflow import CustomerWorkflow
 from app.models.lead_admission import LeadAdmission
 from app.models.lead_split import LeadSplit
-from app.services.course_cards import CENT, scale_money
+from app.services.course_cards import CENT
+from app.services import split_amounts
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,6 @@ NOT_COPIED = {
     "HAS_PHONE", "HAS_EMAIL", "HAS_IMOL", "LEAD_SUMMARY",
 }
 MULTI_FIELDS = ("PHONE", "EMAIL", "WEB", "IM")
-NOT_AMOUNT_TYPES = {"enumeration", "date", "datetime", "boolean"}
 
 
 def _blank(value: Any) -> bool:
@@ -172,7 +172,6 @@ class CrossSellSplit:
         from app.integrations.bitrix import (
             _bundle_opportunity,
             group_course_product_bundles,
-            payment_field_codes,
         )
         from app.services import admission_fields as af
 
@@ -194,15 +193,18 @@ class CrossSellSplit:
         # already trimmed the lead down to it.
         first = bundles[0]
         first_qty = int(first.get("quantity") or 1)
-        parent_amount = Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty
-        order_total = parent_amount + sum((Decimal(p.amount) for p in plan), Decimal("0"))
-
-        def share(amount: Decimal) -> Decimal:
-            return (amount / order_total) if order_total > 0 else Decimal(1) / Decimal(len(plan) + 1)
+        split_amounts.remember_parent_amount(
+            self.db,
+            lead_id,
+            Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty,
+        )
+        shares = dict(zip(
+            [p.split_key for p in plan],
+            (await self._shares(workflow, plan))[1:],
+        ))
 
         meta = await self.bitrix.get_lead_field_meta()
         lead_enums = await self.bitrix.get_entity_enum_ids("lead")
-        money_codes = [c for c in payment_field_codes(self.settings) if c]
         base = self._copyable(parent, meta)
         who, missing_identity = await self.identity(workflow, parent)
         base.update(who)
@@ -224,7 +226,6 @@ class CrossSellSplit:
 
         made: list[dict[str, Any]] = []
         for item in plan:
-            ratio = share(Decimal(item.amount))
             if not item.child_lead_id:
                 found = await self.bitrix.find_lead_ids_by_field(key_field, item.split_key)
                 if found:
@@ -232,12 +233,6 @@ class CrossSellSplit:
                 else:
                     fields = dict(base)
                     fields.update(files)
-                    for code in money_codes:
-                        # Only amounts are shared out; choices (Payment Mode, number of
-                        # instalments) and dates are copied as they are.
-                        kind = (meta.get(code) or {}).get("type")
-                        if code in fields and kind not in NOT_AMOUNT_TYPES:
-                            fields[code] = scale_money(fields[code], ratio)
                     record = records.get(item.course_key)
                     if record is not None and record.values:
                         fields.update(af.to_bitrix_fields(
@@ -275,14 +270,12 @@ class CrossSellSplit:
                     ))
                     self.db.commit()
             if not item.comments_copied:
-                await self._copy_timeline(workflow, parent, item, ratio, currency)
+                await self._copy_timeline(workflow, parent, item, shares[item.split_key], currency)
                 item.comments_copied = True
                 self.db.commit()
             made.append({"course": item.course_name, "lead_id": int(item.child_lead_id)})
 
-        # The parent keeps its first course only. Its payment fields stay the WHOLE
-        # order's: finance runs per order (one Finance, Balance Due and Current Revenue
-        # card, and the instalment webhooks), all driven by the parent's Sales card.
+        # The parent keeps its first course only.
         if len(bundles) > 1:
             # Still lists several courses (first run, or a retry after a failed attempt).
             await self.bitrix.set_lead_product_rows(
@@ -295,6 +288,10 @@ class CrossSellSplit:
                 comment=f"Split by course after payment. This lead keeps its first course; "
                         f"the other courses are now cross-sell leads: {links}.",
             )
+
+        # Every lead, the parent included, now shows its own share of the money, before
+        # the robots copy it onto the Sales cards.
+        await split_amounts.write_course_shares(self.db, self.settings, self.bitrix, workflow)
 
         if fire_trigger:
             for item in plan:
@@ -313,6 +310,18 @@ class CrossSellSplit:
 
         logger.info("Cross-sell split | lead=%s new leads=%s", lead_id, made)
         return {"status": "split", "leads": made}
+
+    async def _shares(
+        self, workflow: CustomerWorkflow, plan: list[LeadSplit]
+    ) -> list[split_amounts.Share]:
+        """The parent's share, then each moved course's, in the order of the plan."""
+        first = await split_amounts.parent_amount(self.db, self.bitrix, workflow.bitrix_lead_id)
+        return split_amounts.allocate(
+            [first] + [Decimal(p.amount) for p in plan],
+            workflow.total_amount,
+            split_amounts.order_plan(workflow),
+            workflow.amount_paid,
+        )
 
     async def identity(
         self, workflow: CustomerWorkflow, parent: dict[str, Any]
@@ -490,19 +499,17 @@ class CrossSellSplit:
         workflow: CustomerWorkflow,
         parent: dict[str, Any],
         item: LeadSplit,
-        ratio: Decimal,
+        share: split_amounts.Share,
         currency: str,
     ) -> None:
         """A payment summary, then every parent timeline comment with its files."""
         child = int(item.child_lead_id)
-        paid = (Decimal(workflow.amount_paid) * ratio).quantize(CENT)
-        total = Decimal(item.amount).quantize(CENT)
         await self.bitrix.add_timeline_comment(
             entity_type="lead", entity_id=child,
             comment=(
                 f"Cross-sell lead made from lead {parent.get('ID')} after payment.\n"
                 f"Course: {item.course_name}\n"
-                f"This course: {paid:,.2f} paid of {total:,.2f} {currency} "
+                f"This course: {share.paid:,.2f} paid of {share.total:,.2f} {currency} "
                 f"(order: {Decimal(workflow.amount_paid):,.2f} paid of "
                 f"{Decimal(workflow.total_amount):,.2f}, status {workflow.payment_status})"
             ),

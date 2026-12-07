@@ -129,7 +129,8 @@ def test_bitrix_price_is_final_even_when_tax_included_flag_is_n():
     assert gate.total_payable == Decimal("2500.00")
     assert gate.subtotal == Decimal("2380.95")
     assert gate.vat_total == Decimal("119.05")
-    assert gate.tax_total == Decimal("119.05")
+    assert gate.vat_total == Decimal("119.05")  # inside the price
+    assert gate.tax_total == Decimal("0.00")     # nothing added on top
     assert gate.ok is True
 
     # Even without priceExclusive, Bitrix price stays final.
@@ -176,9 +177,11 @@ async def test_first_link_persists_valid_plan_and_charges_installment_1(db_sessi
     assert session.charge_source == "installment_1"
     assert session.installment_number == 1
 
-    # Frozen: later Bitrix edits must not rewrite the plan.
+    # A later bad edit never rewrites the saved plan, and while nothing is paid another
+    # attempt is held until the instalments add up to the total again.
     bitrix._mock_leads[701][settings.bitrix_field_installment_2] = "500"
-    await orchestrator.initiate_payment_from_lead(701, lead_data=bitrix._mock_leads[701])
+    with pytest.raises(ValueError, match="They must match"):
+        await orchestrator.initiate_payment_from_lead(701, lead_data=bitrix._mock_leads[701])
     db_session.refresh(workflow)
     amounts = [row.amount for row in sorted(workflow.installments, key=lambda r: r.installment_number)]
     assert amounts == [Decimal("1500.00"), Decimal("1500.00")]

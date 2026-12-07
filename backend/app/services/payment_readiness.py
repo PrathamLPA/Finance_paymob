@@ -61,9 +61,7 @@ async def problems_for(orchestrator: Any, workflow: Any, lead: dict[str, Any]) -
             logger.exception("Readiness: products not read | lead=%s", workflow.bitrix_lead_id)
     validation = validate_installment_plan(lead, settings, payable_total=payable)
     if validation.indicated:
-        # Completeness only: whether the amounts add up to the total (VAT, discounts) stays
-        # a call for the manager's approval, as before.
-        found.extend(e for e in validation.errors if not e.startswith("Installment amounts total"))
+        found.extend(validation.errors)  # includes: the instalments must add up to the total
     else:
         count = _installment_count(lead, settings) or 0
         if count >= 2:
