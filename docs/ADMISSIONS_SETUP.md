@@ -22,6 +22,35 @@
 - **B2C Ops cards.** When the per-course split is on, each course's Ops card gets that
   course's details.
 
+## Bought courses in the form (`ADMISSIONS_BOUGHT_COURSES=true`)
+
+Off by default. When on:
+
+- The lead's **Products** are what the customer enquired about. The app does not change them.
+- The form holds what they **bought**: "+ Add course" searches the active catalog, and each
+  course gets an amount (tax included) with VAT 5% or No tax. Their sum is written to the
+  lead's Total Amount, and the instalments must add up to it.
+- Courses and amounts can change until the first payment. Details can be edited at any stage;
+  later edits are copied to that course's lead, Sales card and Ops card (not to Finance).
+- The popup at Generate Payment Link also opens when no course is added, and the link waits.
+- After payment:
+  - Enquired course bought too: the lead keeps it, every other bought course gets a new lead.
+  - Enquired course not bought: every bought course gets a new lead, and the enquiry lead is
+    moved to Deal Lost with a note. Its amounts are not split.
+  - A lead with no Products keeps the first bought course.
+- One lead per order gets **Source Cross Sell = Yes** (`UF_CRM_1796726707306`).
+- Sales, Ops and Finance cards show the bought courses.
+- Leads already paid keep working from their Products, as before.
+
+Needed before switching it on:
+
+1. The **cross-sell split** switched on in Settings (the link waits otherwise).
+2. A **deal** field "Source Cross Sell" that Bitrix fills from the lead at conversion, and the
+   Finance copy rule: *Source is not Cross Sell* **OR** *Source Cross Sell = Yes*. Without it,
+   an order whose enquired course was not bought gets no Finance card.
+3. The Sales pipeline's outbound webhook (it also writes the bought courses on the cards).
+4. One test order of each kind on the real portal.
+
 ## Who does what to switch it on
 
 Do steps 1 to 6 off-hours, with Sabith present. Nothing changes in Bitrix until step 3.

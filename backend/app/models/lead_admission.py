@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, UniqueConstraint, text
+from decimal import Decimal
+
+from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -60,6 +62,30 @@ class LeadAdmissionState(Base):
     released_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("(CURRENT_TIMESTAMP)")
+    )
+
+
+class LeadBoughtCourse(Base):
+    """One course the customer bought on this lead, typed in the Admissions form. The
+    amount is what they pay for it, tax included. The lead's own Products are what they
+    enquired about and are never changed from here."""
+
+    __tablename__ = "lead_bought_courses"
+    __table_args__ = (UniqueConstraint("lead_id", "product_id", name="uq_lead_bought_course"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[int] = mapped_column(Integer, index=True)
+    # The catalog ID written on product rows (the offer, for a course with variations).
+    product_id: Mapped[int] = mapped_column(Integer)
+    # The catalog course itself (the offer's parent): what enquired and bought match on.
+    family_id: Mapped[int] = mapped_column(Integer)
+    product_name: Mapped[str] = mapped_column(String(500), default="")
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    tax_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("5"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("(CURRENT_TIMESTAMP)")
     )

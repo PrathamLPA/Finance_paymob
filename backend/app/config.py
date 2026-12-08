@@ -288,6 +288,17 @@ class Settings(BaseSettings):
     b24_app_application_token: str = ""
     # Seconds to gather one save's burst of lead events before looking at the products.
     admissions_event_debounce_seconds: float = 2.5
+    # The Admissions form records what the customer BOUGHT (courses, amounts, tax). The
+    # lead's own Products stay as what they enquired about. Off: the lead's Products are
+    # the order, as before. Needs admissions_enabled and the cross-sell split switch.
+    admissions_bought_courses: bool = False
+    # Catalog offers (variations) iblock: a course with variations is sold as its offer.
+    bitrix_catalog_offers_iblock_id: int = 26
+    # Lead list field "Source Cross Sell": the app sets Yes on exactly one lead of an
+    # order, so the Finance copy rule makes one Finance card. Empty = not written.
+    bitrix_field_lead_source_crosssell: str = "UF_CRM_1796726707306"
+    bitrix_lead_source_crosssell_yes_enum: str = "19856"
+    bitrix_lead_source_crosssell_no_enum: str = "19858"
     # ── One card per course (multi-course leads), switched in Settings (default off) ──
     # Deal text field holding the app's card key ("LP-<lead>-<kind>-<n>"). Bitrix robots
     # that create or copy deals get the condition "this field is empty".

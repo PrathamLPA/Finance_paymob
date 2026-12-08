@@ -1,0 +1,300 @@
+"""The Admissions form holds what was BOUGHT; the lead's Products stay as the enquiry."""
+
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.integrations.factory import get_bitrix_client
+from app.models.customer_workflow import CustomerWorkflow
+from app.models.lead_split import LeadSplit
+from app.models.payment_transaction import PaymentTransaction
+from app.models.workflow_card import WorkflowCard
+from app.services import admission_push, bought_courses
+from app.services.admission_service import AdmissionService
+from app.services.crosssell_split import CrossSellSplit
+from app.services.order_cards import OrderCards, sales_card_arrived
+from app.services.payment_readiness import problems_for
+from app.services.workflow_orchestrator import WorkflowOrchestrator
+
+KEY = "UF_CRM_LP_CROSSSELL_KEY"
+TOTAL, PAID = "UF_CRM_1684374599490", "UF_CRM_1771500781458"
+SOURCE_CS, YES, NO = "UF_CRM_1796726707306", "19856", "19858"
+ORIG = "UF_CRM_64461C4D5CF41"
+
+CHRP, CHRM, AI, AI_OFFER, POWERBI = 378, 400, 12686, 12688, 500
+
+
+@pytest.fixture
+def bought_ready(db_session):
+    settings = get_settings()
+    settings.admissions_enabled = True
+    settings.admissions_bought_courses = True
+    settings.admissions_hold_deal_won = False
+    settings.bitrix_field_lead_crosssell_key = KEY
+    settings.bitrix_field_original_deal_id = ORIG
+    settings.bitrix_backend_convert_lead_to_sales = False
+    settings.bitrix_invoice_sent_trigger_url = "https://bitrix.test/rest/trigger/?target=LEAD_{{ID}}"
+    CrossSellSplit(db_session).set_on(True, None)
+    admission_push.reset()
+    yield settings
+    admission_push.reset()
+
+
+def _lead(lead_id, *, enquired=((CHRP, "CHRP Course"),)):
+    bitrix = get_bitrix_client()
+    bitrix.seed_catalog_product(CHRP, name="CHRP Course", price=Decimal("3500"))
+    bitrix.seed_catalog_product(CHRM, name="CHRM Course", price=Decimal("2000"))
+    bitrix.seed_catalog_product(AI, name="AI Courses", price=Decimal("0"))
+    bitrix.seed_catalog_product(AI_OFFER, name="AI Courses", price=Decimal("1000"), parent_id=AI)
+    bitrix.seed_catalog_product(POWERBI, name="Power BI", price=Decimal("1500"))
+    bitrix.seed_lead(lead_id, email="sam@example.com", name="Sam Student", amount=Decimal("0"))
+    bitrix._mock_leads[lead_id].update({
+        "TITLE": "Sam Student", "STATUS_ID": "10", "SOURCE_ID": "WEB", "COMPANY_TITLE": "Sam Training",
+        "PHONE": [{"ID": "9", "VALUE": "+971500000000", "VALUE_TYPE": "WORK"}],
+    })
+    bitrix._mock_product_rows[("L", lead_id)] = [
+        {"productId": pid, "productName": name, "price": 0, "quantity": 1} for pid, name in enquired
+    ]
+    return bitrix
+
+
+def _items(*courses):
+    return [
+        {"key": f"p:{pid}", "product_id": pid, "price": str(price), "tax_rate": 5, "values": {}}
+        for pid, price in courses
+    ]
+
+
+async def _buy(db, lead_id, *courses):
+    return await AdmissionService(db).save(lead_id, _items(*courses), user_id=7, user_name="Agent")
+
+
+def _workflow(db, lead_id, total, paid):
+    workflow = CustomerWorkflow(
+        bitrix_lead_id=lead_id, customer_name="Sam Student", customer_email="sam@example.com",
+        total_amount=Decimal(total), amount_paid=Decimal(paid),
+    )
+    db.add(workflow)
+    db.commit()
+    return workflow
+
+
+async def _pay(db, workflow, amount):
+    # As the payment handlers do: the money is on the order before the follow-up runs.
+    workflow.amount_paid = Decimal(amount)
+    txn = PaymentTransaction(
+        workflow_id=workflow.id, transaction_id=f"CASH-{workflow.bitrix_lead_id}",
+        amount=Decimal(amount), remaining_balance=Decimal(workflow.total_amount) - Decimal(amount),
+        source_type="cash",
+    )
+    db.add(txn)
+    db.commit()
+    await WorkflowOrchestrator(db).apply_recorded_payment(
+        workflow, txn, amount=Decimal(amount), currency="AED"
+    )
+
+
+def _products(bitrix, owner, owner_id):
+    return [r["productName"] for r in bitrix._mock_product_rows.get((owner, owner_id), [])]
+
+
+def _children(db, lead_id):
+    return db.scalars(
+        select(LeadSplit).where(LeadSplit.parent_lead_id == lead_id).order_by(LeadSplit.id)
+    ).all()
+
+
+# ── the form ────────────────────────────────────────────────────────────────
+async def test_the_form_records_what_was_bought_and_leaves_the_products(db_session, bought_ready):
+    bitrix = _lead(901)
+    view = await AdmissionService(db_session).form_view(901)
+    assert view["bought_mode"] and not view["locked"] and view["courses"] == []
+    assert [(e["name"], e["family_id"]) for e in view["enquired"]] == [("CHRP Course", CHRP)]
+
+    view = await _buy(db_session, 901, (CHRP, "3,000"), (AI, 1050))
+    assert [(c["name"], c["price"], c["tax_rate"]) for c in view["courses"]] == [
+        ("CHRP Course", "3000.00", 5.0), ("AI Courses", "1050.00", 5.0)]
+    # A course with variations goes on rows as its offer, matched on the course itself.
+    assert (view["courses"][1]["product_id"], view["courses"][1]["family_id"]) == (AI_OFFER, AI)
+    assert bitrix._mock_leads[901][TOTAL] == "4050.00|AED"
+    assert _products(bitrix, "L", 901) == ["CHRP Course"]
+    assert view["errors"] == {}
+
+    # Saving again changes amounts and removes courses.
+    view = await AdmissionService(db_session).save(
+        901, _items((CHRP, 3200)), user_id=7, user_name="Agent")
+    assert [c["price"] for c in view["courses"]] == ["3200.00"]
+    assert bitrix._mock_leads[901][TOTAL] == "3200.00|AED"
+
+
+async def test_a_course_without_an_amount_is_marked(db_session, bought_ready):
+    _lead(902)
+    view = await _buy(db_session, 902, (CHRP, ""), (CHRM, "abc"))
+    assert set(view["errors"]) == {f"p:{CHRP}", f"p:{CHRM}"}
+    assert all("price" in e for e in view["errors"].values())
+
+
+async def test_search_finds_catalog_courses(db_session, bought_ready):
+    bitrix = _lead(903)
+    found = await bitrix.search_catalog_courses("chr")
+    assert [c["name"] for c in found] == ["CHRM Course", "CHRP Course"]
+
+
+async def test_the_link_waits_for_a_course_and_its_amount(db_session, bought_ready):
+    bitrix = _lead(904)
+    workflow = _workflow(db_session, 904, 0, 0)
+    orchestrator = WorkflowOrchestrator(db_session)
+    problems = await problems_for(orchestrator, workflow, bitrix._mock_leads[904])
+    assert any("No course added" in p for p in problems)
+    await _buy(db_session, 904, (CHRP, ""))
+    problems = await problems_for(orchestrator, workflow, bitrix._mock_leads[904])
+    assert any("Type the amount" in p for p in problems)
+
+
+async def test_the_link_needs_the_split_when_the_enquiry_was_not_bought(db_session, bought_ready):
+    bitrix = _lead(905)
+    CrossSellSplit(db_session).set_on(False, None)
+    await _buy(db_session, 905, (CHRM, 2000))
+    workflow = _workflow(db_session, 905, 2000, 0)
+    problems = await problems_for(WorkflowOrchestrator(db_session), workflow, bitrix._mock_leads[905])
+    assert any("cross-sell" in p for p in problems)
+
+
+async def test_instalments_and_total_follow_the_bought_amounts(db_session, bought_ready):
+    bitrix = _lead(906)
+    bitrix._mock_leads[906]["OPPORTUNITY"] = "9999"  # the enquiry's amount
+    await _buy(db_session, 906, (CHRP, 3000), (CHRM, 2000))
+    workflow = _workflow(db_session, 906, 0, 0)
+    await WorkflowOrchestrator(db_session).sync_workflow_from_lead(workflow)
+    assert workflow.total_amount == Decimal("5000.00")
+
+
+async def test_the_popup_opens_when_no_course_is_added(db_session, bought_ready):
+    bitrix = _lead(907)
+    queue = admission_push.subscribe(7)
+    bitrix._mock_leads[907]["MOVED_BY_ID"] = "7"
+    result = await AdmissionService(db_session).prompt_at_payment_link(907, bitrix._mock_leads[907])
+    assert result["status"] == "prompted" and queue.qsize() == 1
+
+
+# ── after payment ───────────────────────────────────────────────────────────
+async def test_enquired_course_bought_with_two_more_makes_three_cards(db_session, bought_ready):
+    bitrix = _lead(910)
+    await _buy(db_session, 910, (CHRM, 2000), (CHRP, 3000), (AI, 1000))
+    await _pay(db_session, _workflow(db_session, 910, 6000, 0), 3000)
+
+    children = _children(db_session, 910)
+    assert [c.course_name for c in children] == ["CHRM Course", "AI Courses"]
+    assert all(c.triggered for c in children)
+    parent = bitrix._mock_leads[910]
+    # The enquiry stays on the lead; its money is its own course's share.
+    assert _products(bitrix, "L", 910) == ["CHRP Course"]
+    assert parent[TOTAL] == "3000.00|AED" and parent[PAID] == "1500.00"
+    assert parent["OPPORTUNITY"] == "3000.00" and parent["STATUS_ID"] != "JUNK"
+    assert parent[SOURCE_CS] == YES and 910 in bitrix._mock_invoice_sent_triggers
+
+    chrm = bitrix._mock_leads[children[0].child_lead_id]
+    assert chrm[SOURCE_CS] == NO and chrm["SOURCE_ID"] == "46"
+    assert chrm[TOTAL] == "2000.00|AED" and chrm[PAID] == "1000.00"
+    assert _products(bitrix, "L", chrm["ID"]) == ["CHRM Course"]
+    assert [e.price for e in bought_courses.entries(db_session, chrm["ID"])] == [Decimal("2000.00")]
+
+
+async def test_enquired_course_not_bought_closes_the_lead_as_lost(db_session, bought_ready):
+    bitrix = _lead(911)
+    await _buy(db_session, 911, (CHRM, 2000), (AI, 1000), (POWERBI, 1500))
+    workflow = _workflow(db_session, 911, 4500, 0)
+    await _pay(db_session, workflow, 4500)
+
+    children = _children(db_session, 911)
+    assert [c.course_name for c in children] == ["CHRM Course", "AI Courses", "Power BI"]
+    parent = bitrix._mock_leads[911]
+    assert parent["STATUS_ID"] == "JUNK" and 911 not in bitrix._mock_invoice_sent_triggers
+    assert _products(bitrix, "L", 911) == ["CHRP Course"]
+    assert parent[TOTAL] == "4500.00|AED"  # its amounts are not split down
+    assert any("not bought" in c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 911)])
+    leads = [bitrix._mock_leads[c.child_lead_id] for c in children]
+    assert [l[SOURCE_CS] for l in leads] == [YES, NO, NO]
+    assert [l[PAID] for l in leads] == ["2000.00", "1000.00", "1500.00"]
+    assert all(l["ID"] in bitrix._mock_invoice_sent_triggers for l in leads)
+
+
+async def test_one_other_course_makes_one_new_card(db_session, bought_ready):
+    bitrix = _lead(912)
+    await _buy(db_session, 912, (CHRM, 2000))
+    await _pay(db_session, _workflow(db_session, 912, 2000, 0), 2000)
+    assert [c.course_name for c in _children(db_session, 912)] == ["CHRM Course"]
+    assert bitrix._mock_leads[912]["STATUS_ID"] == "JUNK"
+
+
+async def test_enquired_course_bought_alone_stays_one_card(db_session, bought_ready):
+    bitrix = _lead(913)
+    await _buy(db_session, 913, (CHRP, 3100))
+    await _pay(db_session, _workflow(db_session, 913, 3100, 0), 3100)
+    assert _children(db_session, 913) == []
+    lead = bitrix._mock_leads[913]
+    assert lead["OPPORTUNITY"] == "3100.00" and lead[SOURCE_CS] == YES
+    assert 913 in bitrix._mock_invoice_sent_triggers
+
+    # Bitrix fills the Sales card with the enquiry; the app shows what was bought.
+    bitrix._mock_deals[990] = {"ID": 990, "CATEGORY_ID": "16", "LEAD_ID": 913, "OPPORTUNITY": "0"}
+    bitrix._mock_deals[991] = {"ID": 991, "CATEGORY_ID": "44", ORIG: 990}
+    await sales_card_arrived(db_session, 990)
+    for deal in (990, 991):
+        assert [r["price"] for r in bitrix._mock_product_rows[("D", deal)]] == [3100.0]
+        assert bitrix._mock_deals[deal]["OPPORTUNITY"] == "3100.00"
+
+
+async def test_money_cards_hang_off_the_first_new_lead(db_session, bought_ready):
+    bitrix = _lead(914)
+    await _buy(db_session, 914, (CHRM, 2000), (POWERBI, 1500))
+    workflow = _workflow(db_session, 914, 3500, 0)
+    await _pay(db_session, workflow, 3500)
+    first, second = [c.child_lead_id for c in _children(db_session, 914)]
+    bitrix._mock_deals.update({
+        970: {"ID": 970, "CATEGORY_ID": "16", "LEAD_ID": first, "TITLE": "Sam Student"},
+        971: {"ID": 971, "CATEGORY_ID": "16", "LEAD_ID": second, "TITLE": "Sam Student"},
+        972: {"ID": 972, "CATEGORY_ID": "44", ORIG: 970},
+    })
+    assert 914 in OrderCards(db_session).unfinished_parents()
+    db_session.refresh(workflow)
+    await OrderCards(db_session).complete(workflow, final=True)
+
+    assert _products(bitrix, "D", 972) == ["CHRM Course", "Power BI"]
+    assert bitrix._mock_deals[972]["OPPORTUNITY"] == "3500.00"
+    assert _products(bitrix, "D", 970) == ["CHRM Course"] and _products(bitrix, "D", 971) == ["Power BI"]
+    note = bitrix._mock_comments[("DEAL", 972)][0]["COMMENT"]
+    assert "Order of 2 courses" in note and "not bought" in note
+    kinds = sorted(c.kind for c in db_session.scalars(
+        select(WorkflowCard).where(WorkflowCard.lead_id == 914)).all())
+    assert kinds == ["finance", "sales", "sales_main"]
+    assert 914 not in OrderCards(db_session).unfinished_parents()
+
+
+async def test_after_payment_only_the_details_can_change(db_session, bought_ready):
+    bitrix = _lead(915)
+    await _buy(db_session, 915, (CHRP, 3000), (CHRM, 2000))
+    await _pay(db_session, _workflow(db_session, 915, 5000, 0), 5000)
+    child = _children(db_session, 915)[0].child_lead_id
+    bitrix._mock_deals[960] = {"ID": 960, "CATEGORY_ID": "16", "LEAD_ID": child}
+    view = await AdmissionService(db_session).save(
+        915,
+        [{"key": f"p:{CHRM}", "product_id": CHRM, "price": "1", "tax_rate": 0,
+          "values": {"course_duration": "40 Hours"}}],
+        user_id=7, user_name="Agent",
+    )
+    assert view["locked"]
+    assert [c["price"] for c in view["courses"]] == ["3000.00", "2000.00"]  # untouched
+    # The late detail reaches that course's own lead and Sales card.
+    assert bitrix._mock_leads[child]["UF_CRM_1771238558828"] == "40 Hours"
+    assert "40 Hours" in bitrix._mock_deals[960].values()
+
+
+async def test_switched_off_the_products_are_still_the_order(db_session, bought_ready):
+    _lead(916)
+    bought_ready.admissions_bought_courses = False
+    view = await AdmissionService(db_session).form_view(916)
+    assert not view["bought_mode"]
+    assert [c["name"] for c in view["courses"]] == ["CHRP Course"]

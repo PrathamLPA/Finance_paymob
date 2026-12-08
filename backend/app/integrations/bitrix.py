@@ -1448,6 +1448,7 @@ class MockBitrixClient:
         price: Decimal,
         product_type_enum: str | int | None = None,
         associated_course_ids: list[int] | None = None,
+        parent_id: int | None = None,
     ) -> None:
         self._mock_catalog_prices[product_id] = Decimal(str(price))
         setattr(self, f"_catalog_name_{product_id}", name)
@@ -1464,7 +1465,31 @@ class MockBitrixClient:
             entry[type_code] = {"value": str(product_type_enum)}
         if associated_course_ids:
             entry[assoc_code] = list(associated_course_ids)
+        if parent_id:
+            entry["PARENT_ID"] = int(parent_id)
         catalog[int(product_id)] = entry
+
+    async def search_catalog_courses(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+        wanted = str(query or "").strip().lower()
+        found = [
+            {"product_id": pid, "name": entry["NAME"],
+             "price": str(self._mock_catalog_prices.get(pid) or "")}
+            for pid, entry in (getattr(self, "_mock_product_catalog", {}) or {}).items()
+            if not entry.get("PARENT_ID") and wanted in str(entry["NAME"]).lower()
+        ]
+        return sorted(found, key=lambda c: c["name"])[:limit]
+
+    async def get_catalog_course(self, product_id: int) -> dict[str, Any] | None:
+        catalog = getattr(self, "_mock_product_catalog", {}) or {}
+        entry = catalog.get(int(product_id))
+        if entry is None:
+            return None
+        if entry.get("PARENT_ID"):
+            return {"product_id": int(product_id), "name": entry["NAME"],
+                    "family_id": int(entry["PARENT_ID"])}
+        offers = sorted(pid for pid, e in catalog.items() if e.get("PARENT_ID") == int(product_id))
+        return {"product_id": offers[0] if offers else int(product_id), "name": entry["NAME"],
+                "family_id": int(product_id)}
 
     async def enrich_product_rows_with_catalog(
         self, rows: list[dict[str, Any]]
@@ -3984,6 +4009,61 @@ class RealBitrixClient:
                 enriched[CATALOG_ASSOCIATED_IDS_KEY] = []
             out.append(enriched)
         return out
+
+    async def search_catalog_courses(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Active catalog products whose name contains the text (variations are not listed
+        separately: a course with variations appears once)."""
+        rows = await self._call(
+            "crm.product.list",
+            {
+                "filter": {"%NAME": str(query or "").strip(), "ACTIVE": "Y"},
+                "select": ["ID", "NAME", "PRICE"],
+                "order": {"NAME": "ASC"},
+            },
+        )
+        found = []
+        for row in rows if isinstance(rows, list) else []:
+            price = str(row.get("PRICE") or "").strip()
+            try:
+                price = f"{Decimal(price):.2f}" if price and Decimal(price) > 0 else ""
+            except ArithmeticError:
+                price = ""
+            found.append(
+                {"product_id": int(row["ID"]), "name": str(row.get("NAME") or "").strip(),
+                 "price": price}
+            )
+        return found[:limit]
+
+    async def get_catalog_course(self, product_id: int) -> dict[str, Any] | None:
+        """The product as it goes on a product row, and the course it belongs to.
+
+        A product with variations (type 3) is sold as its first active offer, which is
+        what Bitrix puts on a lead's Products."""
+        record = await self._catalog_product_by_id(int(product_id))
+        if not record:
+            return None
+        name = str(record.get("name") or record.get("NAME") or "").strip()
+        parent = catalog_parent_id(record)
+        if parent and parent != int(product_id):
+            return {"product_id": int(product_id), "name": name, "family_id": parent}
+        row_id = int(product_id)
+        if str(record.get("type") or record.get("TYPE") or "") == "3":
+            payload = await self._call(
+                "catalog.product.list",
+                {
+                    "select": ["id", "iblockId", "name", "parentId", "active"],
+                    "filter": {
+                        "iblockId": int(self.settings.bitrix_catalog_offers_iblock_id),
+                        "parentId": int(product_id),
+                        "active": "Y",
+                    },
+                    "order": {"id": "ASC"},
+                },
+            )
+            offers = payload.get("products") if isinstance(payload, dict) else payload
+            if offers:
+                row_id = int(offers[0].get("id") or offers[0].get("ID"))
+        return {"product_id": row_id, "name": name, "family_id": int(product_id)}
 
     async def get_catalog_min_price(self, product_id: int) -> Decimal | None:
         """Resolve catalog floor from the MIN_PRICE type (not retail/BASE)."""

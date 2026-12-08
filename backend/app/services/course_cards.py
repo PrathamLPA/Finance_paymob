@@ -203,7 +203,9 @@ class CourseCardBuilder:
             return {"status": "off"}
         lead_id = int(workflow.bitrix_lead_id)
         lead = await self.bitrix.get_lead(lead_id)
-        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        from app.services import bought_courses
+
+        rows = await bought_courses.order_rows(self.db, self.settings, self.bitrix, lead_id)
         rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
         units = [u for u in expand_course_bundle_units(rows) if u]
         already = self.db.scalars(

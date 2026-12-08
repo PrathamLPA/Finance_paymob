@@ -20,6 +20,10 @@ gives each course's lead and Sales card its own share (``split_amounts``),
 and records all of the order's cards against the payment, so later instalments update the
 money cards with the whole order and each Sales card with its own course's share.
 
+When the Admissions form holds the order, the cards show the courses BOUGHT (the robots copy
+the enquiry Products, so the app rewrites them). If none of the enquired course was bought,
+the money cards hang off the first new lead's Sales card (``bought_courses.main_lead``).
+
 The robots create the cards a few seconds after the conversion, so this runs in the
 background and tries again until they are there. When the lead reaches Deal Won later than
 that, the recovery pass (`complete_pending`) finishes the cards once they exist.
@@ -41,7 +45,7 @@ from app.integrations.factory import get_bitrix_client
 from app.models.customer_workflow import CustomerWorkflow
 from app.models.lead_split import LeadSplit
 from app.models.workflow_card import WorkflowCard
-from app.services import split_amounts
+from app.services import bought_courses, split_amounts
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +70,33 @@ def _rows_total(rows: list[dict[str, Any]]) -> Decimal:
         except Exception:
             continue
     return total
+
+
+async def show_bought_on_card(
+    db: Session, settings: Settings, bitrix: Any, lead_id: int, deal_id: int
+) -> bool:
+    """Put what this lead sold on a card of its own, which Bitrix filled with the enquiry.
+    False when the lead's Products are the order (nothing to change)."""
+    if not (
+        lead_id
+        and bought_courses.holds_order(db, settings, lead_id)
+        and bought_courses.entries(db, lead_id)
+    ):
+        return False
+    rows = await bought_courses.order_rows(db, settings, bitrix, lead_id)
+    if not rows:
+        return False
+    try:
+        await bitrix.set_deal_rows(deal_id, rows)
+        await bitrix.update_deal_fields(
+            deal_id,
+            {"OPPORTUNITY": str(_rows_total(rows).quantize(Decimal("0.01"))),
+             "IS_MANUAL_OPPORTUNITY": "Y"},
+        )
+    except Exception:
+        logger.exception("Bought courses not written on the card | lead=%s deal=%s", lead_id, deal_id)
+        return False
+    return True
 
 
 class OrderCards:
@@ -144,6 +175,8 @@ class OrderCards:
             wanted[int(split.parent_lead_id)] = wanted.get(int(split.parent_lead_id), 0) + 1
         out: list[int] = []
         for parent, courses in wanted.items():
+            if bought_courses.parent_not_bought(self.db, parent):
+                courses -= 1  # the first new lead's Sales card is the order's main one
             kinds = [
                 row.kind for row in
                 self.db.scalars(select(WorkflowCard).where(WorkflowCard.lead_id == parent)).all()
@@ -166,7 +199,8 @@ class OrderCards:
         splits = self.db.scalars(select(LeadSplit).where(LeadSplit.parent_lead_id == int(lead_id))).all()
         sales_cat = str(self.settings.bitrix_sales_pipeline_id or "16")
         original = (self.settings.bitrix_field_original_deal_id or "").strip()
-        parent_sales = await self.bitrix.find_deals({"CATEGORY_ID": sales_cat, "LEAD_ID": int(lead_id)})
+        main = bought_courses.main_lead(self.db, lead_id)
+        parent_sales = await self.bitrix.find_deals({"CATEGORY_ID": sales_cat, "LEAD_ID": main})
         if not parent_sales or not original:
             return False
         finance_category = self._money_kinds()[0][1]
@@ -180,6 +214,8 @@ class OrderCards:
         if recorded is not None:
             # The money cards are done; only come back once every course has its Sales card.
             for split in splits:
+                if split.child_lead_id == main:
+                    continue
                 if not split.child_lead_id or not await self.bitrix.find_deals(
                     {"CATEGORY_ID": sales_cat, "LEAD_ID": int(split.child_lead_id)}
                 ):
@@ -205,7 +241,11 @@ class OrderCards:
         sales_cat = str(self.settings.bitrix_sales_pipeline_id or "16")
         original = (self.settings.bitrix_field_original_deal_id or "").strip()
 
-        parent_sales = await self.bitrix.find_deals({"CATEGORY_ID": sales_cat, "LEAD_ID": lead_id})
+        main = bought_courses.main_lead(self.db, lead_id)
+        not_bought = bought_courses.parent_not_bought(self.db, lead_id)
+        main_split = next((s for s in splits if not_bought and s.child_lead_id == main), None)
+        others = [s for s in splits if s is not main_split]
+        parent_sales = await self.bitrix.find_deals({"CATEGORY_ID": sales_cat, "LEAD_ID": main})
         if not parent_sales:
             raise NotReady("the parent's Sales card is not there yet")
         sales = parent_sales[0]
@@ -220,7 +260,7 @@ class OrderCards:
             else:
                 missing.append(kind)
         child_sales: list[tuple[LeadSplit, dict[str, Any]]] = []
-        for split in splits:
+        for split in others:
             found = await self.bitrix.find_deals(
                 {"CATEGORY_ID": sales_cat, "LEAD_ID": int(split.child_lead_id or 0)}
             ) if split.child_lead_id else []
@@ -233,7 +273,7 @@ class OrderCards:
         if "finance" not in cards:
             raise NotReady("the order has no Finance card")
 
-        parent_rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        parent_rows = await bought_courses.order_rows(self.db, self.settings, self.bitrix, lead_id)
         parent_amount = await split_amounts.parent_amount(self.db, self.bitrix, lead_id)
         # Also restores the order total if the parent's share once overwrote it.
         await split_amounts.course_shares(self.db, self.bitrix, workflow)
@@ -258,6 +298,11 @@ class OrderCards:
             select(WorkflowCard).where(WorkflowCard.card_key == f"LP-{lead_id}-reg-finance-1")
         ) is None
         await self.bitrix.copy_missing_lead_files_to_deal(lead_id, sales_id)
+        # Before the money cards: each Sales card shows what its own lead sold.
+        for card_lead, deal in [(main, sales)] + [(int(s.child_lead_id), d) for s, d in child_sales]:
+            await show_bought_on_card(
+                self.db, self.settings, self.bitrix, card_lead, int(deal["ID"])
+            )
 
         for kind, card in cards.items():
             deal_id = int(card["ID"])
@@ -287,6 +332,8 @@ class OrderCards:
             if kind in cards:
                 self._register(workflow, kind, 1, int(cards[kind]["ID"]), category, order_total)
         parent_course = str(sales.get("TITLE") or "first course")
+        if main_split is not None:
+            parent_course, parent_amount = main_split.course_name, Decimal(main_split.amount)
         self._register(workflow, "sales_main", 1, sales_id, sales_cat, parent_amount, parent_course)
         for n, (split, deal) in enumerate(child_sales, start=1):
             self._register(workflow, "sales", n, int(deal["ID"]), sales_cat,
@@ -298,10 +345,12 @@ class OrderCards:
         await split_amounts.write_course_shares(self.db, self.settings, self.bitrix, workflow)
 
         if first_time:
-            lines = [f"Order of {len(splits) + 1} courses (one Finance card for the whole order):",
-                     f"- {parent_course}: lead {lead_id}, Sales card {sales_id}"]
+            lines = [f"Order of {len(others) + 1} courses (one Finance card for the whole order):",
+                     f"- {parent_course}: lead {main}, Sales card {sales_id}"]
             for split, deal in child_sales:
                 lines.append(f"- {split.course_name}: lead {split.child_lead_id}, Sales card {deal['ID']}")
+            if not_bought:
+                lines.append(f"Enquiry lead {lead_id}: its course was not bought.")
             lines.append(
                 f"Total {summary.total_amount:,.2f} {summary.currency}, paid {summary.amount_paid:,.2f}, "
                 f"remaining {summary.remaining_balance:,.2f}"
@@ -350,9 +399,14 @@ async def _fill_order(
     service = OrderCards(db, settings, bitrix)
     done: dict[str, list[str]] = {}
     moved = None
+    bought = bought_courses.holds_order(db, settings, lead_id) and bool(
+        bought_courses.entries(db, lead_id)
+    )
     for kind, category in service._money_kinds():
         for card in await bitrix.find_deals({"CATEGORY_ID": category, original: sales_id}):
             deal_id = int(card["ID"])
+            if bought:
+                await show_bought_on_card(db, settings, bitrix, lead_id, deal_id)
             done[kind] = added = await bitrix.copy_missing_lead_files_to_deal(lead_id, deal_id)
             if kind == "finance" and "Payment Proof" in added:
                 moved = await advance_finance_card(bitrix, settings, deal_id, workflow)
@@ -381,7 +435,8 @@ async def sales_card_arrived(db: Session, deal_id: int) -> dict[str, Any]:
     if workflow is None:
         return {"status": "ignored", "reason": "no_paid_order", "lead_id": lead_id}
     added = await bitrix.copy_missing_lead_files_to_deal(lead_id, deal_id)
-    if parent:
+    await show_bought_on_card(db, settings, bitrix, lead_id, deal_id)
+    if parent and lead_id != bought_courses.main_lead(db, parent):
         await split_amounts.write_course_shares(db, settings, bitrix, workflow)
         return {"status": "completed", "lead_id": lead_id, "added": added, "parent": parent}
     try:
@@ -404,7 +459,10 @@ async def finance_card_arrived(db: Session, deal_id: int) -> dict[str, Any]:
         lead_id = int((await bitrix.get_deal(sales_id)).get("LEAD_ID") or 0)
     except (TypeError, ValueError):
         return {"status": "ignored", "reason": "no_sales_card"}
-    workflow = _paid_workflow(db, lead_id)
+    parent = split_amounts.parent_of(db, lead_id)
+    if parent and lead_id != bought_courses.main_lead(db, parent):
+        parent = None  # only the order's main Sales card has money cards
+    workflow = _paid_workflow(db, parent or lead_id)
     if workflow is None:
         return {"status": "ignored", "reason": "no_paid_order", "lead_id": lead_id}
     await bitrix.copy_missing_lead_files_to_deal(lead_id, sales_id)

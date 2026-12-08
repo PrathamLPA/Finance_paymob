@@ -46,12 +46,28 @@ async def problems_for(orchestrator: Any, workflow: Any, lead: dict[str, Any]) -
         validate_installment_plan,
     )
 
+    from app.services import bought_courses
+
+    lead_id = int(workflow.bitrix_lead_id)
+    if bought_courses.holds_order(orchestrator.db, settings, lead_id):
+        bought = bought_courses.entries(orchestrator.db, lead_id)
+        if not bought:
+            found.append(
+                "No course added yet. Add what the customer bought, with its amount, in the "
+                "popup or the lead's Admissions tab."
+            )
+        unpriced = [e.product_name for e in bought if Decimal(e.price or 0) <= 0]
+        if unpriced:
+            found.append(
+                "Type the amount in the Admissions form for: " + ", ".join(unpriced) + "."
+            )
+
     payable = Decimal(workflow.total_amount or 0)
     if settings.bitrix_price_gate_enabled:
-        # The total the price check will use: the products on the lead.
+        # The total the price check will use: the courses being sold.
         try:
-            rows = await orchestrator.bitrix.list_product_rows(
-                owner_type="L", owner_id=int(workflow.bitrix_lead_id)
+            rows = await bought_courses.order_rows(
+                orchestrator.db, settings, orchestrator.bitrix, lead_id
             )
             if rows:
                 total = evaluate_price_gate(rows, {}).total_payable

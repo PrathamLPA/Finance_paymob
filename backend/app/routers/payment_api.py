@@ -171,7 +171,7 @@ async def get_payment_session(token: str, db: Session = Depends(get_db)) -> dict
         }
 
     bitrix = get_bitrix_client(session_service.settings)
-    courses = await load_lead_courses(bitrix, workflow.bitrix_lead_id)
+    courses = await load_lead_courses(bitrix, workflow.bitrix_lead_id, db=db)
 
     checkout_provider = "paymob"
     if channel == CHANNEL_BANK_TRANSFER:

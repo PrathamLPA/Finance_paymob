@@ -113,7 +113,13 @@ class AmPurchaseUpdates:
             from app.services.admission_service import AdmissionService
             from app.services.course_cards import cards_for_lead
 
-            courses = [
+            from app.services import bought_courses
+
+            # Everything on the order, including courses that moved to their own leads.
+            courses = (
+                bought_courses.names(self.db, lead_id)
+                if bought_courses.active(self.settings) else []
+            ) or [
                 c["name"] for c in await AdmissionService(
                     self.db, self.settings, self.bitrix
                 ).courses_on_lead(lead_id)

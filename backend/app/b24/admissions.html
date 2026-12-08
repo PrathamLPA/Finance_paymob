@@ -88,6 +88,11 @@
   .result em { font-style: normal; color: var(--muted); white-space: nowrap; }
   .hint { color: var(--muted); font-size: 13px; padding: 6px 8px; }
   .total { font-weight: 700; font-size: 15px; white-space: nowrap; }
+  .total small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+  .tax { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 8px 16px 10px;
+         border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .tax select { width: auto; height: 30px; font-size: 13px; }
+  .tax b { color: var(--ink); font-variant-numeric: tabular-nums; }
   @media (max-width: 640px) { .course-head { flex-wrap: wrap; } .course-head h2 { flex-basis: 70%; } }
 </style>
 </head>
@@ -176,12 +181,50 @@
     return isFinite(n) && n > 0 ? n : 0;
   }
   function aed(n) { return n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' AED'; }
-  function bought(productId) {
-    return state.data.courses.some(function (c) { return c.product_id === productId; });
+  // The same catalog course, whichever of its variations is on the row.
+  function bought(id) {
+    return state.data.courses.some(function (c) { return c.family_id === id || c.product_id === id; });
+  }
+  function money(n) {
+    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' AED';
+  }
+  // The typed amount is what the customer pays: the tax is inside it.
+  function split(price, rate) {
+    var total = amount(price);
+    var net = Math.round(total / (1 + rate / 100) * 100) / 100;
+    return { total: total, net: net, tax: Math.round((total - net) * 100) / 100 };
+  }
+  function rateOf(c) { return c.tax_rate == null ? 5 : Number(c.tax_rate); }
+  function taxText(c) {
+    var s = split(c.price, rateOf(c));
+    return '<span>Before tax <b>' + money(s.net) + '</b></span><span>Tax ' + rateOf(c) + '% <b>' +
+      money(s.tax) + '</b></span><span>Total <b>' + money(s.total) + '</b></span>';
+  }
+  function taxHtml(c) {
+    var rate = rateOf(c);
+    return '<div class="tax"><label style="margin:0;display:flex;align-items:center;gap:6px">Tax ' +
+      '<select data-tax' + (state.data.locked ? ' disabled' : '') + '>' +
+      '<option value="5"' + (rate === 5 ? ' selected' : '') + '>VAT 5%</option>' +
+      '<option value="0"' + (rate === 0 ? ' selected' : '') + '>No tax</option></select></label>' +
+      '<span data-breakdown style="display:contents">' + taxText(c) + '</span></div>';
   }
   function showTotal() {
-    var sum = state.data.courses.reduce(function (t, c) { return t + amount(c.price); }, 0);
-    $('total').textContent = 'Total ' + aed(sum);
+    var sum = 0, tax = 0;
+    state.data.courses.forEach(function (c) {
+      var s = split(c.price, rateOf(c));
+      sum += s.total;
+      tax += s.tax;
+    });
+    $('total').innerHTML = 'Total ' + money(sum) + '<small>Before tax ' + money(sum - tax) +
+      ' · Tax ' + money(tax) + '</small>';
+  }
+  function showTax() {
+    document.querySelectorAll('[data-course]').forEach(function (sec) {
+      var key = sec.getAttribute('data-course');
+      var course = state.data.courses.filter(function (c) { return c.key === key; })[0];
+      if (course) sec.querySelector('[data-breakdown]').innerHTML = taxText(course);
+    });
+    showTotal();
   }
 
   // Keep what is typed before the list is drawn again.
@@ -193,6 +236,8 @@
       course.open = !sec.classList.contains('closed');
       var price = sec.querySelector('[data-price]');
       if (price) course.price = price.value;
+      var tax = sec.querySelector('[data-tax]');
+      if (tax) course.tax_rate = Number(tax.value);
       course.values = course.values || {};
       sec.querySelectorAll('[data-key]').forEach(function (el) {
         course.values[el.getAttribute('data-key')] = el.value;
@@ -203,23 +248,24 @@
   function courseHtml(c, errors) {
     var d = state.data;
     var open = c.open != null ? c.open : !(state.popup && c.complete);
-    var badge = c.complete ? '<span class="badge ok">Complete</span>' :
+    var badge = c.addon ? '' : c.complete ? '<span class="badge ok">Complete</span>' :
       '<span class="badge miss">' + (c.missing || []).length + ' missing</span>';
     var priceErr = errors && errors.price;
-    return '<section class="course' + (open ? '' : ' closed') + '" data-course="' + esc(c.key) + '">' +
-      '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge +
+    var money = !d.bought_mode ? '' :
       '<span class="money' + (priceErr ? ' err' : '') + '"><input data-price inputmode="decimal" ' +
       'aria-label="Course amount for ' + esc(c.name) + '" placeholder="Amount" value="' + esc(c.price || '') + '"' +
       (d.locked ? ' disabled' : '') + '><small>AED</small></span>' +
-      (d.locked ? '' : '<button type="button" class="remove" data-remove="' + esc(c.key) + '">Remove</button>') +
-      '</div><div class="grid">' + d.fields.map(function (f) {
-        return fieldHtml(c, f, errors);
-      }).join('') + '</div></section>';
+      (d.locked ? '' : '<button type="button" class="remove" data-remove="' + esc(c.key) + '">Remove</button>');
+    return '<section class="course' + (open ? '' : ' closed') + '" data-course="' + esc(c.key) + '">' +
+      '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge + money +
+      '</div>' + (priceErr ? '<div class="field" style="padding:0 16px 6px"><div class="msg">' + esc(priceErr) +
+      '</div></div>' : '') + (d.bought_mode ? taxHtml(c) : '') + (c.addon ? '' : '<div class="grid">' +
+      d.fields.map(function (f) { return fieldHtml(c, f, errors); }).join('') + '</div>') + '</section>';
   }
 
   function renderAdder() {
     var d = state.data;
-    if (d.locked) { $('adder').innerHTML = ''; return; }
+    if (d.locked || !d.bought_mode) { $('adder').innerHTML = ''; return; }
     if (!state.adding) {
       $('adder').innerHTML = '<button type="button" class="add" id="add">+ Add course</button>';
       return;
@@ -242,46 +288,59 @@
     $('title').textContent = d.title || ('Lead ' + d.lead_id);
     var n = d.courses.length;
     var missing = d.courses.filter(function (c) { return !c.complete; }).length;
-    $('sub').textContent = 'Fill what the customer bought. The lead’s Products stay as the enquiry.';
-    if (d.locked && d.held_for_details && missing) {
+    $('sub').textContent = d.bought_mode ?
+      'Fill what the customer bought. The lead’s Products stay as the enquiry.' :
+      n === 0 ? 'No courses on this lead yet.' : n + ' course' + (n === 1 ? '' : 's') + ' on this lead' +
+      (missing ? ' · ' + missing + ' still need' + (missing === 1 ? 's' : '') + ' details' : ' · all details filled');
+    if (d.held_for_details && missing) {
       banner('warn', 'Payment is received. Deal Won is waiting for these details: fill them to finish.');
+    } else if (!d.bought_mode) {
+      if (state.popup && missing) {
+        banner('warn', 'Fill the admission details for the course' + (missing === 1 ? '' : 's') + ' below.');
+      } else if (!missing && n) {
+        banner('ok', 'All admission details are filled.');
+      } else { banner('', ''); }
     } else if (d.locked) {
       banner('ok', 'Payment is received. Courses and amounts are locked; course details can still be changed.');
     } else if (state.popup && (!n || missing)) {
       banner('warn', 'Add the courses the customer bought and fill their details before the payment link.');
     } else { banner('', ''); }
 
-    $('enquired').innerHTML = d.enquired && d.enquired.length ?
+    $('enquired').innerHTML = d.bought_mode && d.enquired && d.enquired.length ?
       '<div class="section-title">Enquired</div><div class="enquired">' + d.enquired.map(function (e) {
-        var have = bought(e.product_id);
+        var have = bought(e.family_id);
         return '<div class="enq"><span>' + esc(e.name) + '</span>' + (d.locked ?
           (have ? '<em class="badge ok">Bought</em>' : '<em class="badge miss">Not bought</em>') :
+          !e.product_id ? '<em class="hint">Search it below</em>' :
           '<button type="button" class="ghost small" data-bought="' + esc(e.product_id) + '"' +
           (have ? ' disabled>Added below' : '>Customer bought this') + '</button>') + '</div>';
       }).join('') + '</div>' : '';
-    $('boughtTitle').innerHTML = '<div class="section-title">Courses bought' + (n ? ' (' + n + ')' : '') + '</div>';
+    $('boughtTitle').innerHTML = d.bought_mode ?
+      '<div class="section-title">Courses bought' + (n ? ' (' + n + ')' : '') + '</div>' : '';
     $('list').innerHTML = n ? d.courses.map(function (c) {
       return courseHtml(c, errors && errors[c.key]);
-    }).join('') : '<div class="empty-state">No course added yet.</div>';
+    }).join('') : '<div class="empty-state">' + (d.bought_mode ? 'No course added yet.' :
+      'Add the courses in the lead’s Products, then come back here to fill their details.') + '</div>';
     renderAdder();
     $('removed').innerHTML = d.removed && d.removed.length ?
       '<p class="removed">Removed (details kept): ' +
       d.removed.map(function (r) { return esc(r.name); }).join(', ') + '</p>' : '';
-    $('bar').hidden = false;
+    $('bar').hidden = !d.bought_mode && !n;
     $('skip').hidden = !state.popup;
     $('note').textContent = state.dirty.any ? 'Unsaved changes' : '';
-    showTotal();
+    if (d.bought_mode) showTotal(); else $('total').innerHTML = '';
     fit();
   }
 
   function addCourse(product) {
     sync();
-    if (bought(product.product_id)) return;
+    var family = product.family_id || product.product_id;
+    if (bought(family)) return;
     var key = 'p:' + product.product_id;
     var old = state.kept[key] || (state.data.removed || []).filter(function (r) { return r.key === key; })[0];
     var values = old ? old.values : {};
     state.data.courses.push({
-      key: key, product_id: product.product_id, name: product.name,
+      key: key, product_id: product.product_id, family_id: family, name: product.name,
       price: (old && old.price) || product.price || '', values: values, open: true, complete: false,
       missing: state.data.fields.filter(function (f) { return f.required && !values[f.key]; })
     });
@@ -311,7 +370,7 @@
         if (!$('q') || $('q').value.trim() !== q) return;
         state.found = data.products || [];
         $('results').innerHTML = state.found.length ? state.found.map(function (p, i) {
-          var have = bought(p.product_id);
+          var have = bought(p.family_id || p.product_id);
           return '<button type="button" class="result" data-pick="' + i + '"' + (have ? ' disabled' : '') + '>' +
             '<span>' + esc(p.name) + '</span><em>' + (have ? 'Added' :
             (amount(p.price) ? aed(amount(p.price)) : 'No catalog price')) + '</em></button>';
@@ -327,7 +386,9 @@
   function collect() {
     sync();
     return state.data.courses.map(function (c) {
-      return { key: c.key, product_id: c.product_id, price: String(c.price || ''), values: c.values || {} };
+      if (!state.data.bought_mode) return { key: c.key, values: c.values || {} };
+      return { key: c.key, product_id: c.product_id, price: String(c.price || ''), tax_rate: rateOf(c),
+               values: c.values || {} };
     });
   }
 
@@ -346,10 +407,13 @@
         // Keep what the agent typed in the fields that need fixing.
         data.courses.forEach(function (c) {
           var bad = data.errors[c.key];
-          var mine = sent.filter(function (s) { return s.key === c.key; })[0];
+          // A newly added course can come back under its variation's key.
+          var mine = sent.filter(function (s) {
+            return s.key === c.key || s.product_id === c.family_id;
+          })[0];
           if (!bad || !mine) return;
           Object.keys(bad).forEach(function (k) {
-            if (k === 'price') c.price = mine.price; else c.values[k] = mine.values[k];
+            if (k === 'price') c.price = mine.price; else c.values[k] = (mine.values || {})[k];
           });
         });
       }
@@ -389,7 +453,7 @@
     if (e.target.id === 'q') { search(); return; }
     state.dirty.any = true;
     $('note').textContent = 'Unsaved changes';
-    if (e.target.hasAttribute('data-price')) { sync(); showTotal(); }
+    if (e.target.hasAttribute('data-price') || e.target.hasAttribute('data-tax')) { sync(); showTax(); }
   });
   $('save').addEventListener('click', save);
   $('skip').addEventListener('click', closePopup);

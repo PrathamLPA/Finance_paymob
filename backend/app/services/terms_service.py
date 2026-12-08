@@ -569,7 +569,7 @@ class TermsService:
         )
 
         bitrix = get_bitrix_client(self.settings)
-        courses = await load_lead_courses(bitrix, session.workflow.bitrix_lead_id)
+        courses = await load_lead_courses(bitrix, session.workflow.bitrix_lead_id, db=self.db)
         if course_for == "self":
             # Buyer is the only student — assign them to every course on the order.
             participants = participants_for_buyer(

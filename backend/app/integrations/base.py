@@ -211,6 +211,10 @@ class BitrixIntegration(Protocol):
 
     async def get_catalog_min_price(self, product_id: int) -> Decimal | None: ...
 
+    async def search_catalog_courses(self, query: str, limit: int = 20) -> list[dict[str, Any]]: ...
+
+    async def get_catalog_course(self, product_id: int) -> dict[str, Any] | None: ...
+
     async def create_estimate(
         self,
         *,

@@ -47,9 +47,18 @@ def courses_from_product_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]
     return sorted(by_id.values(), key=lambda c: str(c["product_name"]).lower())
 
 
-async def load_lead_courses(bitrix: BitrixIntegration, lead_id: int | None) -> list[dict[str, Any]]:
+async def load_lead_courses(
+    bitrix: BitrixIntegration, lead_id: int | None, *, db: Any = None
+) -> list[dict[str, Any]]:
     if not lead_id:
         return []
+    if db is not None:
+        from app.config import get_settings
+        from app.services import bought_courses
+
+        # The courses typed in the Admissions form, when it holds the order.
+        if bought_courses.active(get_settings()) and bought_courses.entries(db, int(lead_id)):
+            return courses_from_product_rows(bought_courses.all_rows(db, int(lead_id)))
     try:
         rows = await bitrix.list_product_rows(owner_type="L", owner_id=int(lead_id))
     except Exception:

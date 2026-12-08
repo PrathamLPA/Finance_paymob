@@ -25,14 +25,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.session import get_db
-from app.services import admission_push
+from app.services import admission_push, bought_courses
 from app.services.admission_service import AdmissionService
 
 logger = logging.getLogger(__name__)
@@ -170,6 +170,10 @@ async def placement_error(request: Request) -> dict[str, str]:
 class CourseIn(BaseModel):
     key: str = Field(max_length=300)
     values: dict[str, Any] = Field(default_factory=dict)
+    # Sent when the form holds the order: the catalog course, its amount and tax.
+    product_id: int | None = Field(default=None, gt=0)
+    price: str | None = Field(default=None, max_length=20)
+    tax_rate: float = 5
 
 
 class SaveBody(BaseModel):
@@ -192,7 +196,7 @@ async def lead_admissions(
 ) -> dict[str, Any]:
     service = AdmissionService(db)
     try:
-        view = await service.lead_view(lead_id)
+        view = await service.form_view(lead_id)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Admissions: could not read lead %s", lead_id)
         raise HTTPException(status_code=503, detail="Could not read the lead from Bitrix") from exc
@@ -216,11 +220,32 @@ async def save_lead_admissions(
             user_id=user["id"],
             user_name=user["name"],
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         logger.exception("Admissions: save failed for lead %s", lead_id)
         raise HTTPException(status_code=503, detail="Could not save, try again") from exc
     view["title"] = await _lead_title(service, lead_id)
     return view
+
+
+@router.get("/api/lead/{lead_id}/products")
+async def search_courses(
+    lead_id: int,
+    q: str = Query(min_length=2, max_length=100),
+    db: Session = Depends(get_db),
+    user: dict[str, Any] = Depends(b24_user),
+) -> dict[str, Any]:
+    """Courses in the catalog whose name contains the text, for "+ Add course"."""
+    service = AdmissionService(db)
+    if not bought_courses.active(service.settings):
+        raise HTTPException(status_code=404, detail="Adding courses is switched off")
+    try:
+        found = await service.bitrix.search_catalog_courses(q.strip())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Admissions: catalog search failed")
+        raise HTTPException(status_code=503, detail="Could not search the catalog") from exc
+    return {"products": [{**c, "family_id": c["product_id"]} for c in found]}
 
 
 async def _held_popups(user_id: int) -> list[str]:

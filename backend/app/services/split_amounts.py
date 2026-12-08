@@ -26,6 +26,7 @@ from app.config import Settings
 from app.models.app_setting import AppSetting
 from app.models.customer_workflow import CustomerWorkflow
 from app.models.lead_split import LeadSplit
+from app.services.bought_courses import parent_not_bought
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +145,9 @@ def allocate(
 async def course_shares(
     db: Session, bitrix: Any, workflow: CustomerWorkflow
 ) -> list[tuple[int, Share]]:
-    """(lead id, share) for the parent first and then every course that was moved out."""
+    """(lead id, share) for the parent first and then every course that was moved out.
+    A parent that bought nothing of what it enquired about has no share: it is left out
+    and keeps its amounts."""
     lead_id = int(workflow.bitrix_lead_id)
     splits = splits_of(db, lead_id)
     first = await parent_amount(db, bitrix, lead_id)
@@ -157,7 +160,10 @@ async def course_shares(
         logger.warning("Order total restored after split | lead=%s total=%s", lead_id, workflow.total_amount)
     shares = allocate(weights, workflow.total_amount, order_plan(workflow), workflow.amount_paid)
     leads = [lead_id] + [int(s.child_lead_id or 0) for s in splits]
-    return [(lead, share) for lead, share in zip(leads, shares) if lead]
+    pairs = [(lead, share) for lead, share in zip(leads, shares) if lead]
+    if parent_not_bought(db, lead_id):
+        pairs = [(lead, share) for lead, share in pairs if lead != lead_id]
+    return pairs
 
 
 # ── reading the parent lead ─────────────────────────────────────────────────

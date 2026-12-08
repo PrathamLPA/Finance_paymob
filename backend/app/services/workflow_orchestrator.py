@@ -594,12 +594,17 @@ class WorkflowOrchestrator:
         # A split order's Sales cards hold one course's share each, so the app's own
         # figures are the order's and nothing is taken back from a card.
         split = is_split_order(self.db, workflow)
+        from app.services import bought_courses
+
+        typed = bought_courses.active(self.settings) and bool(
+            bought_courses.entries(self.db, workflow.bitrix_lead_id or 0)
+        )
         total = extract_amount(
             deal,
             fallback_field=self.settings.bitrix_field_lead_total_amount
             or self.settings.bitrix_field_total_amount,
         )
-        if total > 0 and not split:
+        if total > 0 and not split and not typed:
             workflow.total_amount = total
 
         paid_raw = deal.get(self.settings.bitrix_field_amount_paid) or deal.get(
@@ -643,7 +648,15 @@ class WorkflowOrchestrator:
         # After a split the parent lead holds only its own course: the order's total
         # stays the stored one.
         if not is_split_order(self.db, workflow):
-            workflow.total_amount = self.bitrix.extract_lead_amount(lead)
+            from app.services import bought_courses
+
+            if bought_courses.holds_order(
+                self.db, self.settings, workflow.bitrix_lead_id
+            ) and bought_courses.entries(self.db, workflow.bitrix_lead_id):
+                # The lead's Amount belongs to the enquiry Products, not to the order.
+                workflow.total_amount = bought_courses.total(self.db, workflow.bitrix_lead_id)
+            else:
+                workflow.total_amount = self.bitrix.extract_lead_amount(lead)
         email, name = await self.bitrix.resolve_customer_details(lead)
         previous_email = (workflow.customer_email or "").strip().lower()
         invalid_email_noted = False
@@ -724,7 +737,9 @@ class WorkflowOrchestrator:
             currency,
         )
 
-        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        from app.services import bought_courses
+
+        rows = await bought_courses.order_rows(self.db, self.settings, self.bitrix, lead_id)
         logger.info(
             "Products loaded | lead_id=%s count=%s",
             lead_id,
@@ -772,6 +787,11 @@ class WorkflowOrchestrator:
 
         enrollment_one_one = is_one_on_one_enrollment(lead, self.settings)
         gate = apply_enrollment_type_to_gate(gate, lead, self.settings)
+        if not rows and bought_courses.holds_order(self.db, self.settings, lead_id):
+            gate.reason = (
+                "No course added yet. Add what the customer bought in the Admissions form "
+                "before generating a payment link."
+            )
         comment = gate.summary_comment(currency=currency, amount_paid=workflow.amount_paid)
         logger.info(
             "Price comparison | lead_id=%s result=%s enrollment=%s total=%s "
@@ -1722,7 +1742,19 @@ class WorkflowOrchestrator:
                     workflow.bitrix_estimate_id = estimate_id
                     self.db.commit()
                 try:
-                    await self.bitrix.set_lead_product_rows(approval.bitrix_lead_id, rows)
+                    from app.services import bought_courses
+
+                    if bought_courses.holds_order(
+                        self.db, self.settings, approval.bitrix_lead_id
+                    ):
+                        # The lead's Products are the enquiry; the form holds the prices.
+                        from app.services.admission_service import AdmissionService
+
+                        await AdmissionService(
+                            self.db, self.settings, self.bitrix
+                        ).apply_prices(approval.bitrix_lead_id, rows)
+                    else:
+                        await self.bitrix.set_lead_product_rows(approval.bitrix_lead_id, rows)
                 except Exception:
                     logger.exception(
                         "Failed to sync lead product rows after manager price change | lead_id=%s",
@@ -2522,6 +2554,12 @@ class WorkflowOrchestrator:
         any of it (payment, invoice and receipt are already done) and the agent is told.
         The agent's last save in the Admissions tab runs it again.
         """
+        from app.services import bought_courses
+
+        lead_id = workflow.bitrix_lead_id
+        # None of the enquired course was bought: the order lives on the new leads, and this
+        # one is neither converted nor moved to Deal Won.
+        not_bought = bought_courses.parent_not_bought(self.db, lead_id)
         if first_payment and not skip_deals and not dev_simulate and not cp.done("trigger"):
             from app.services.admission_service import AdmissionService
 
@@ -2536,8 +2574,15 @@ class WorkflowOrchestrator:
                 # Some cross-sell leads are missing or not triggered: stop before Deal Won;
                 # the follow-up retry carries on without making any lead twice.
                 return
+            not_bought = bought_courses.parent_not_bought(self.db, lead_id)
             try:
-                fields = await admissions.lead_fields(workflow.bitrix_lead_id)
+                if not not_bought:
+                    await self._mark_bought_lead(workflow)
+            except Exception:
+                self._problem("The lead's Amount was not set to what was bought")
+                logger.exception("Bought amount not written to lead %s", lead_id)
+            try:
+                fields = {} if not_bought else await admissions.lead_fields(lead_id)
                 if fields:
                     await self.bitrix.update_lead_fields(workflow.bitrix_lead_id, fields)
                     logger.info(
@@ -2553,7 +2598,7 @@ class WorkflowOrchestrator:
 
         # After invoice PDF attach, refill empty Complete-lead fields.
         # Lead→Sales convert: backend when flag is true; otherwise Bitrix automation.
-        if first_payment and not skip_deals and not dev_simulate:
+        if first_payment and not skip_deals and not dev_simulate and not not_bought:
             try:
                 await self._autofill_complete_lead_after_invoice(workflow)
             except Exception:
@@ -2597,6 +2642,7 @@ class WorkflowOrchestrator:
         elif (
             not skip_deals
             and not dev_simulate
+            and not not_bought
             and self.settings.bitrix_backend_convert_lead_to_sales
             and not workflow.sales_deal_id
             and workflow.first_payment_at is not None
@@ -2631,6 +2677,14 @@ class WorkflowOrchestrator:
             and cp.done("trigger")
         ):
             logger.info("Invoice-sent stage trigger already ran | lead=%s", workflow.bitrix_lead_id)
+        elif first_payment and invoice_synced and not skip_deals and not dev_simulate and not_bought:
+            try:
+                await self.bitrix.update_lead_fields(lead_id, {"STATUS_ID": "JUNK"})
+                cp.mark("trigger")
+                logger.info("Enquiry lead closed as Deal Lost | lead=%s", lead_id)
+            except Exception:
+                self._problem("The enquiry lead was not moved to Deal Lost")
+                logger.exception("Enquiry lead not moved to Deal Lost | lead=%s", lead_id)
         elif first_payment and invoice_synced and not skip_deals and not dev_simulate:
             logger.info(
                 "Firing invoice-sent stage trigger | lead=%s", workflow.bitrix_lead_id
@@ -2678,6 +2732,27 @@ class WorkflowOrchestrator:
 
             schedule_completion(split_lead)
             self._split_lead = None
+
+    async def _mark_bought_lead(self, workflow: CustomerWorkflow) -> None:
+        """An order held by the Admissions form and not split: before Bitrix converts the
+        lead, its Amount becomes what was bought and it is the one to make the Finance card."""
+        from app.services import bought_courses
+        from app.services.split_amounts import is_split_order
+
+        lead_id = workflow.bitrix_lead_id
+        if is_split_order(self.db, workflow) or not (
+            bought_courses.holds_order(self.db, self.settings, lead_id)
+            and bought_courses.entries(self.db, lead_id)
+        ):
+            return
+        fields: dict[str, Any] = {
+            "OPPORTUNITY": str(bought_courses.total(self.db, lead_id)),
+            "IS_MANUAL_OPPORTUNITY": "Y",
+        }
+        source_field = (self.settings.bitrix_field_lead_source_crosssell or "").strip()
+        if source_field:
+            fields[source_field] = self.settings.bitrix_lead_source_crosssell_yes_enum
+        await self.bitrix.update_lead_fields(lead_id, fields)
 
     async def ensure_ready_for_payment(
         self, workflow: CustomerWorkflow, lead: dict | None = None
@@ -2901,9 +2976,17 @@ class WorkflowOrchestrator:
                 context["installment_1_date"] = stamped
             elif workflow.first_payment_at:
                 context["installment_1_date"] = workflow.first_payment_at.date().isoformat()
-        await self.bitrix.prepare_lead_for_complete_conversion(
-            workflow.bitrix_lead_id, context
-        )
+        from app.services import bought_courses
+
+        lead_id = workflow.bitrix_lead_id
+        if bought_courses.holds_order(self.db, self.settings, lead_id):
+            rows = await bought_courses.order_rows(self.db, self.settings, self.bitrix, lead_id)
+            if rows and bought_courses.entries(self.db, lead_id):
+                amount = str(sum((Decimal(str(r["price"])) for r in rows), Decimal("0")))
+                context["product_names"] = ", ".join(r["productName"] for r in rows[:5])
+                context["course_title"] = rows[0]["productName"]
+                context["product_total"] = context["total_amount"] = amount
+        await self.bitrix.prepare_lead_for_complete_conversion(lead_id, context)
         logger.info(
             "Complete-lead autofill after invoice for lead %s",
             workflow.bitrix_lead_id,
@@ -3061,6 +3144,12 @@ class WorkflowOrchestrator:
         if workflow.first_payment_at:
             context["installment_1_date"] = workflow.first_payment_at.date().isoformat()
 
+        from app.services.order_cards import show_bought_on_card
+
+        await show_bought_on_card(
+            self.db, self.settings, self.bitrix,
+            lead_id_from_deal_fields(sales) or workflow.bitrix_lead_id, sales_deal_id,
+        )
         await self._split_b2c_ops_for_sales(
             workflow, sales_deal_id, context=context, card_lead=card_lead
         )
@@ -3115,6 +3204,8 @@ class WorkflowOrchestrator:
             )
             return
 
+        from app.services import bought_courses
+
         context = context or self._student_context_from_workflow(workflow)
         source_lead = card_lead or workflow.bitrix_lead_id
         try:
@@ -3129,8 +3220,8 @@ class WorkflowOrchestrator:
                     rows = []
                 if not rows:
                     try:
-                        rows = await self.bitrix.list_product_rows(
-                            owner_type="L", owner_id=source_lead
+                        rows = await bought_courses.order_rows(
+                            self.db, self.settings, self.bitrix, source_lead
                         )
                     except Exception:
                         rows = []
@@ -3193,8 +3284,8 @@ class WorkflowOrchestrator:
                         rows = []
                     if not rows:
                         try:
-                            rows = await self.bitrix.list_product_rows(
-                                owner_type="L", owner_id=source_lead
+                            rows = await bought_courses.order_rows(
+                                self.db, self.settings, self.bitrix, source_lead
                             )
                         except Exception:
                             rows = []

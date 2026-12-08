@@ -18,6 +18,11 @@ The parent's payment fields become its own course's share too (see ``split_amoun
 app keeps the whole order and puts it on the one Finance, Balance Due and General card,
 which the robots make from the parent's Sales card (they skip the cross-sell Sales cards).
 Every new lead carries its split key; a retry finds it instead of making another.
+
+When the Admissions form holds the order (``bought_courses``), the courses are the ones
+BOUGHT and the lead's Products (the enquiry) are left as they are. The lead keeps the
+bought course it enquired about; when none of it was bought, every bought course gets a
+new lead and the enquiry lead keeps its amounts (the payment follow-up closes it as lost).
 """
 
 from __future__ import annotations
@@ -33,10 +38,10 @@ from app.config import Settings, get_settings
 from app.integrations.factory import get_bitrix_client
 from app.models.app_setting import AppSetting
 from app.models.customer_workflow import CustomerWorkflow
-from app.models.lead_admission import LeadAdmission
+from app.models.lead_admission import LeadAdmission, LeadBoughtCourse
 from app.models.lead_split import LeadSplit
 from app.services.course_cards import CENT
-from app.services import split_amounts
+from app.services import bought_courses, split_amounts
 
 logger = logging.getLogger(__name__)
 
@@ -129,8 +134,31 @@ class CrossSellSplit:
         return self.status()
 
     # ── planning ──────────────────────────────────────────────────────────────
+    async def _order(self, lead_id: int) -> tuple[list[dict[str, Any]], int | None, bool]:
+        """(course bundles of the order, which one the lead keeps, whether the Admissions
+        form holds the order). The kept one is None when no enquired course was bought."""
+        from app.integrations.bitrix import group_course_product_bundles
+
+        bought = bought_courses.holds_order(self.db, self.settings, lead_id) and bool(
+            bought_courses.entries(self.db, lead_id)
+        )
+        if bought:
+            rows = bought_courses.all_rows(self.db, lead_id)
+        else:
+            rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
+        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
+        bundles = single_home_for_addons(group_course_product_bundles(rows))
+        keep: int | None = 0 if bundles else None
+        if bought:
+            asked = await bought_courses.enquired(self.bitrix, lead_id)
+            # A lead with no Products enquired about nothing in particular: it keeps the first.
+            if asked:
+                keep = bought_courses.matching_bundle(self.db, lead_id, bundles, asked)
+        return bundles, keep, bought
+
     def _plan(self, workflow: CustomerWorkflow, bundles: list[dict[str, Any]]) -> list[LeadSplit]:
-        """Save which course goes to which new lead, once. Later runs reuse the plan."""
+        """Save which of these courses goes to which new lead, once. Later runs reuse
+        the plan."""
         from app.integrations.bitrix import _bundle_display_name, _bundle_opportunity
         from app.services.admission_service import product_key
         from app.integrations.bitrix import CATALOG_PRODUCT_KIND_KEY, is_catalog_addon_kind
@@ -142,7 +170,7 @@ class CrossSellSplit:
         if saved:
             return list(saved)
         plan: list[LeadSplit] = []
-        for n, bundle in enumerate(bundles[1:], start=1):
+        for n, bundle in enumerate(bundles, start=1):
             qty = int(bundle.get("quantity") or 1)
             products = [dict(p, quantity=qty) for p in bundle["products"]]
             anchor = next(
@@ -169,35 +197,34 @@ class CrossSellSplit:
         self, workflow: CustomerWorkflow, *, fire_trigger: bool
     ) -> dict[str, Any]:
         """Split the paid lead. Returns {"status": "split", ...}; anything else = untouched."""
-        from app.integrations.bitrix import (
-            _bundle_opportunity,
-            group_course_product_bundles,
-        )
+        from app.integrations.bitrix import _bundle_display_name, _bundle_opportunity
         from app.services import admission_fields as af
 
         if not self.active():
             return {"status": "off"}
         lead_id = int(workflow.bitrix_lead_id)
         parent = await self.bitrix.get_lead(lead_id)
-        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
-        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
-        bundles = single_home_for_addons(group_course_product_bundles(rows))
+        bundles, keep, bought = await self._order(lead_id)
+        moving = [b for i, b in enumerate(bundles) if i != keep]
         already = self.db.scalars(
             select(LeadSplit).where(LeadSplit.parent_lead_id == lead_id)
         ).first()
-        if len(bundles) < 2 and already is None:
+        if not moving and already is None:
             return {"status": "single_course"}
 
-        plan = self._plan(workflow, bundles)
-        # The parent's share is always its first course, whether or not an earlier attempt
-        # already trimmed the lead down to it.
-        first = bundles[0]
-        first_qty = int(first.get("quantity") or 1)
-        split_amounts.remember_parent_amount(
-            self.db,
-            lead_id,
-            Decimal(str(_bundle_opportunity(first["products"]) or "0")) * first_qty,
-        )
+        plan = self._plan(workflow, moving)
+        not_bought = bought and keep is None
+        if not_bought:
+            bought_courses.mark_not_bought(self.db, lead_id)
+        # The parent's share is the course it keeps (its first one), whether or not an
+        # earlier attempt already trimmed the lead down to it.
+        kept = bundles[keep] if keep is not None else None
+        kept_amount = Decimal("0")
+        if kept is not None:
+            kept_amount = Decimal(str(_bundle_opportunity(kept["products"]) or "0")) * int(
+                kept.get("quantity") or 1
+            )
+        split_amounts.remember_parent_amount(self.db, lead_id, kept_amount)
         shares = dict(zip(
             [p.split_key for p in plan],
             (await self._shares(workflow, plan))[1:],
@@ -224,8 +251,12 @@ class CrossSellSplit:
             ).all()
         }
 
+        source_field = (self.settings.bitrix_field_lead_source_crosssell or "").strip()
+        yes = self.settings.bitrix_lead_source_crosssell_yes_enum
+        no = self.settings.bitrix_lead_source_crosssell_no_enum
+
         made: list[dict[str, Any]] = []
-        for item in plan:
+        for position, item in enumerate(plan):
             if not item.child_lead_id:
                 found = await self.bitrix.find_lead_ids_by_field(key_field, item.split_key)
                 if found:
@@ -240,6 +271,10 @@ class CrossSellSplit:
                         ))
                     if source_id:
                         fields["SOURCE_ID"] = source_id
+                    if bought and source_field:
+                        # One lead of the order makes its Finance card: the first new one
+                        # when the enquiry lead is not part of the order.
+                        fields[source_field] = yes if not_bought and position == 0 else no
                     fields.update({
                         "TITLE": f"{prefix}{title}",
                         "STATUS_ID": parent.get("STATUS_ID"),
@@ -254,6 +289,8 @@ class CrossSellSplit:
                         raise
                 self.db.commit()
                 await self.bitrix.set_lead_product_rows(int(item.child_lead_id), list(item.rows))
+                if bought:
+                    self._copy_bought(lead_id, int(item.child_lead_id), list(item.rows))
                 # Its course already has details: copy them so nobody is asked again.
                 record = records.get(item.course_key)
                 if record is not None and self.db.scalar(
@@ -275,8 +312,13 @@ class CrossSellSplit:
                 self.db.commit()
             made.append({"course": item.course_name, "lead_id": int(item.child_lead_id)})
 
+        if bought:
+            # The lead's Products stay: they are what the customer enquired about.
+            await self._note_split(lead_id, made, kept and _bundle_display_name(kept["products"]))
+            if source_field and not not_bought:
+                await self.bitrix.update_lead_fields(lead_id, {source_field: yes})
         # The parent keeps its first course only.
-        if len(bundles) > 1:
+        elif len(bundles) > 1:
             # Still lists several courses (first run, or a retry after a failed attempt).
             await self.bitrix.set_lead_product_rows(
                 lead_id,
@@ -292,6 +334,12 @@ class CrossSellSplit:
         # Every lead, the parent included, now shows its own share of the money, before
         # the robots copy it onto the Sales cards.
         await split_amounts.write_course_shares(self.db, self.settings, self.bitrix, workflow)
+        if bought and not not_bought:
+            # The lead's Amount follows its enquiry Products unless it is set by hand.
+            share = (await self._shares(workflow, plan))[0]
+            await self.bitrix.update_lead_fields(
+                lead_id, {"OPPORTUNITY": str(share.total), "IS_MANUAL_OPPORTUNITY": "Y"}
+            )
 
         if fire_trigger:
             for item in plan:
@@ -310,6 +358,39 @@ class CrossSellSplit:
 
         logger.info("Cross-sell split | lead=%s new leads=%s", lead_id, made)
         return {"status": "split", "leads": made}
+
+    def _copy_bought(self, parent_id: int, child_id: int, rows: list[dict[str, Any]]) -> None:
+        """The new lead's Admissions form shows what it holds and for how much."""
+        wanted = {int(r.get("productId") or 0) for r in rows}
+        have = {int(e.product_id) for e in bought_courses.entries(self.db, child_id)}
+        for position, entry in enumerate(bought_courses.entries(self.db, parent_id)):
+            if int(entry.product_id) in wanted - have:
+                self.db.add(LeadBoughtCourse(
+                    lead_id=child_id, product_id=entry.product_id, family_id=entry.family_id,
+                    product_name=entry.product_name, price=entry.price,
+                    tax_rate=entry.tax_rate, position=position,
+                    updated_by_id=entry.updated_by_id,
+                ))
+        self.db.commit()
+
+    async def _note_split(
+        self, lead_id: int, made: list[dict[str, Any]], kept: str | None
+    ) -> None:
+        """Say once, on the enquiry lead, where each bought course went."""
+        key = f"split_note:{lead_id}"
+        if self.db.get(AppSetting, key) is not None:
+            return
+        links = ", ".join(f"lead {m['lead_id']} ({m['course']})" for m in made)
+        text = (
+            f"Split by course after payment. This lead keeps {kept}; the other bought "
+            f"courses are now cross-sell leads: {links}."
+            if kept else
+            "The course enquired about was not bought. This lead is closed as Deal Lost; "
+            f"the bought courses are on these leads: {links}."
+        )
+        await self.bitrix.add_timeline_comment(entity_type="lead", entity_id=lead_id, comment=text)
+        self.db.add(AppSetting(key=key, value="1"))
+        self.db.commit()
 
     async def _shares(
         self, workflow: CustomerWorkflow, plan: list[LeadSplit]
@@ -390,19 +471,23 @@ class CrossSellSplit:
             CATALOG_PRODUCT_KIND_KEY,
             PRODUCT_KIND_UNSET,
             _bundle_opportunity,
-            group_course_product_bundles,
             is_catalog_addon_kind,
         )
 
-        if not self.active():
-            return []
         lead_id = int(workflow.bitrix_lead_id)
-        lead = lead or await self.bitrix.get_lead(lead_id)
-        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=lead_id)
-        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
-        bundles = single_home_for_addons(group_course_product_bundles(rows))
-        if len(bundles) < 2:
+        if not self.active():
+            if bought_courses.holds_order(self.db, self.settings, lead_id):
+                bundles, keep, bought = await self._order(lead_id)
+                if bought and (keep is None or len(bundles) > 1):
+                    return [
+                        "This order needs a lead for each course. Switch on the cross-sell "
+                        "split in Settings."
+                    ]
             return []
+        bundles, keep, bought = await self._order(lead_id)
+        if not bundles or (len(bundles) < 2 and keep is not None):
+            return []
+        lead = lead or await self.bitrix.get_lead(lead_id)
         found: list[str] = []
         for bundle in bundles:
             title = str(bundle.get("title") or "A product")
@@ -431,15 +516,12 @@ class CrossSellSplit:
 
     async def preflight(self, workflow: CustomerWorkflow, lead: dict[str, Any] | None = None) -> list[str]:
         """Before payment: what a split of this lead would be missing (empty when fine)."""
-        from app.integrations.bitrix import group_course_product_bundles
-
         if not self.active():
             return []
-        lead = lead or await self.bitrix.get_lead(int(workflow.bitrix_lead_id))
-        rows = await self.bitrix.list_product_rows(owner_type="L", owner_id=int(workflow.bitrix_lead_id))
-        rows = await self.bitrix.enrich_product_rows_with_catalog(rows)
-        if len(single_home_for_addons(group_course_product_bundles(rows))) < 2:
+        bundles, keep, _ = await self._order(int(workflow.bitrix_lead_id))
+        if not bundles or (len(bundles) < 2 and keep is not None):
             return []
+        lead = lead or await self.bitrix.get_lead(int(workflow.bitrix_lead_id))
         _, missing = await self.identity(workflow, lead)
         return missing
 
@@ -450,6 +532,8 @@ class CrossSellSplit:
             (self.settings.bitrix_field_lead_cards_by_app or "").strip(),
             (self.settings.bitrix_field_admission_status or "").strip(),
         }
+        if bought_courses.active(self.settings):
+            own_markers.add((self.settings.bitrix_field_lead_source_crosssell or "").strip())
         out: dict[str, Any] = {}
         for code, value in parent.items():
             if code in NOT_COPIED or code in own_markers or code.startswith("~") or _blank(value):
