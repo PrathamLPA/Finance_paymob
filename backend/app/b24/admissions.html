@@ -64,6 +64,31 @@
           border-top-color: #fff; border-radius: 50%; animation: r .7s linear infinite;
           vertical-align: -2px; margin-right: 6px; }
   @keyframes r { to { transform: rotate(360deg); } }
+  .section-title { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em;
+                   text-transform: uppercase; margin: 16px 0 8px; }
+  .enquired { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .enq { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+  .enq + .enq { border-top: 1px solid var(--line); }
+  .enq span { flex: 1; font-weight: 600; }
+  .small { height: 32px; padding: 0 12px; font-size: 13px; }
+  .money { display: flex; align-items: center; gap: 6px; cursor: default; }
+  .money input { width: 120px; height: 34px; text-align: right; font-weight: 600; }
+  .money.err input { border-color: var(--bad); }
+  .money small { color: var(--muted); font-weight: 600; }
+  .remove { background: none; border: 0; color: var(--bad); height: 32px; padding: 0 6px; font-size: 13px; }
+  .add { width: 100%; background: #fff; color: var(--brand); border: 1px dashed var(--brand); }
+  .search { background: var(--card); border: 1px solid var(--brand); border-radius: 12px; padding: 12px;
+            scroll-margin-bottom: 90px; }
+  .search-top { display: flex; gap: 8px; }
+  .results { margin-top: 8px; max-height: 240px; overflow-y: auto; }
+  .result { display: flex; width: 100%; height: auto; padding: 9px 8px; gap: 10px; background: none; border: 0;
+            border-radius: 8px; text-align: left; font-weight: 500; }
+  .result:hover, .result:focus-visible { background: var(--ok-bg); }
+  .result span { flex: 1; }
+  .result em { font-style: normal; color: var(--muted); white-space: nowrap; }
+  .hint { color: var(--muted); font-size: 13px; padding: 6px 8px; }
+  .total { font-weight: 700; font-size: 15px; white-space: nowrap; }
+  @media (max-width: 640px) { .course-head { flex-wrap: wrap; } .course-head h2 { flex-basis: 70%; } }
 </style>
 </head>
 <body>
@@ -71,11 +96,15 @@
   <h1 id="title">Admission details</h1>
   <p class="sub" id="sub">Loading the courses on this lead...</p>
   <div id="banner"></div>
+  <div id="enquired"></div>
+  <div id="boughtTitle"></div>
   <div id="list"><div class="skeleton"></div><div class="skeleton"></div></div>
+  <div id="adder"></div>
   <div id="removed"></div>
 </div>
 <div class="bar" id="bar" hidden>
   <div class="bar-in">
+    <span class="total" id="total"></span>
     <span class="note" id="note"></span>
     <button class="ghost" id="skip" hidden>Fill later</button>
     <button class="primary" id="save">Save details</button>
@@ -85,7 +114,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var state = { leadId: 0, popup: false, data: null, dirty: {} };
+  var state = { leadId: 0, popup: false, data: null, dirty: {}, adding: false, kept: {}, found: [] };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -104,15 +133,15 @@
       BX24.refreshAuth(function (r) { resolve(r && r.access_token ? r.access_token : ''); });
     });
   }
-  function api(method, body, retried) {
+  function api(method, body, retried, tail) {
     return token(retried).then(function (t) {
-      return fetch('/b24/api/lead/' + state.leadId, {
+      return fetch('/b24/api/lead/' + state.leadId + (tail || ''), {
         method: method,
         headers: { 'X-B24-Auth': t, 'Content-Type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined
       });
     }).then(function (res) {
-      if (res.status === 401 && !retried) return api(method, body, true);
+      if (res.status === 401 && !retried) return api(method, body, true, tail);
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) throw new Error(data.detail || 'Something went wrong, try again');
         return data;
@@ -142,56 +171,164 @@
       '</label>' + input + (err ? '<div class="msg">' + esc(err) + '</div>' : '') + '</div>';
   }
 
+  function amount(v) {
+    var n = parseFloat(String(v == null ? '' : v).replace(/,/g, ''));
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+  function aed(n) { return n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' AED'; }
+  function bought(productId) {
+    return state.data.courses.some(function (c) { return c.product_id === productId; });
+  }
+  function showTotal() {
+    var sum = state.data.courses.reduce(function (t, c) { return t + amount(c.price); }, 0);
+    $('total').textContent = 'Total ' + aed(sum);
+  }
+
+  // Keep what is typed before the list is drawn again.
+  function sync() {
+    document.querySelectorAll('[data-course]').forEach(function (sec) {
+      var key = sec.getAttribute('data-course');
+      var course = state.data.courses.filter(function (c) { return c.key === key; })[0];
+      if (!course) return;
+      course.open = !sec.classList.contains('closed');
+      var price = sec.querySelector('[data-price]');
+      if (price) course.price = price.value;
+      course.values = course.values || {};
+      sec.querySelectorAll('[data-key]').forEach(function (el) {
+        course.values[el.getAttribute('data-key')] = el.value;
+      });
+    });
+  }
+
+  function courseHtml(c, errors) {
+    var d = state.data;
+    var open = c.open != null ? c.open : !(state.popup && c.complete);
+    var badge = c.complete ? '<span class="badge ok">Complete</span>' :
+      '<span class="badge miss">' + (c.missing || []).length + ' missing</span>';
+    var priceErr = errors && errors.price;
+    return '<section class="course' + (open ? '' : ' closed') + '" data-course="' + esc(c.key) + '">' +
+      '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge +
+      '<span class="money' + (priceErr ? ' err' : '') + '"><input data-price inputmode="decimal" ' +
+      'aria-label="Course amount for ' + esc(c.name) + '" placeholder="Amount" value="' + esc(c.price || '') + '"' +
+      (d.locked ? ' disabled' : '') + '><small>AED</small></span>' +
+      (d.locked ? '' : '<button type="button" class="remove" data-remove="' + esc(c.key) + '">Remove</button>') +
+      '</div><div class="grid">' + d.fields.map(function (f) {
+        return fieldHtml(c, f, errors);
+      }).join('') + '</div></section>';
+  }
+
+  function renderAdder() {
+    var d = state.data;
+    if (d.locked) { $('adder').innerHTML = ''; return; }
+    if (!state.adding) {
+      $('adder').innerHTML = '<button type="button" class="add" id="add">+ Add course</button>';
+      return;
+    }
+    $('adder').innerHTML = '<div class="search"><div class="search-top">' +
+      '<input id="q" placeholder="Type a course name, for example CHRM" autocomplete="off" aria-label="Search courses">' +
+      '<button type="button" class="ghost" id="closeSearch">Close</button></div>' +
+      '<div class="results" id="results"><div class="hint">Type at least 2 letters.</div></div></div>';
+    $('q').focus();
+    showSearch();
+  }
+
+  function showSearch() {
+    var box = document.querySelector('.search');
+    if (box) box.scrollIntoView({ block: 'nearest' });
+  }
+
   function render(errors) {
     var d = state.data;
     $('title').textContent = d.title || ('Lead ' + d.lead_id);
-    var missing = d.missing_count;
     var n = d.courses.length;
-    $('sub').textContent = n === 0 ? 'No courses on this lead yet.' :
-      n + ' course' + (n === 1 ? '' : 's') + ' on this lead' +
-      (missing ? ' · ' + missing + ' still need' + (missing === 1 ? 's' : '') + ' details' : ' · all details filled');
-    if (d.held_for_details && missing) {
+    var missing = d.courses.filter(function (c) { return !c.complete; }).length;
+    $('sub').textContent = 'Fill what the customer bought. The lead’s Products stay as the enquiry.';
+    if (d.locked && d.held_for_details && missing) {
       banner('warn', 'Payment is received. Deal Won is waiting for these details: fill them to finish.');
-    } else if (state.popup && missing) {
-      banner('warn', 'Fill the admission details for the course' + (missing === 1 ? '' : 's') + ' below.');
-    } else if (!missing && n) {
-      banner('ok', 'All admission details are filled.');
+    } else if (d.locked) {
+      banner('ok', 'Payment is received. Courses and amounts are locked; course details can still be changed.');
+    } else if (state.popup && (!n || missing)) {
+      banner('warn', 'Add the courses the customer bought and fill their details before the payment link.');
     } else { banner('', ''); }
 
-    if (!n) {
-      $('list').innerHTML = '<div class="empty-state">Add the courses in the lead’s Products, ' +
-        'then come back here to fill their details.</div>';
-      $('bar').hidden = true;
-      fit();
-      return;
-    }
-    $('list').innerHTML = d.courses.map(function (c) {
-      var closed = state.popup && c.complete;
-      var badge = c.complete ? '<span class="badge ok">Complete</span>' :
-        '<span class="badge miss">' + c.missing.length + ' missing</span>';
-      return '<section class="course' + (closed ? ' closed' : '') + '" data-course="' + esc(c.key) + '">' +
-        '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge + '</div>' +
-        '<div class="grid">' + d.fields.map(function (f) {
-          return fieldHtml(c, f, errors && errors[c.key]);
-        }).join('') + '</div></section>';
-    }).join('');
+    $('enquired').innerHTML = d.enquired && d.enquired.length ?
+      '<div class="section-title">Enquired</div><div class="enquired">' + d.enquired.map(function (e) {
+        var have = bought(e.product_id);
+        return '<div class="enq"><span>' + esc(e.name) + '</span>' + (d.locked ?
+          (have ? '<em class="badge ok">Bought</em>' : '<em class="badge miss">Not bought</em>') :
+          '<button type="button" class="ghost small" data-bought="' + esc(e.product_id) + '"' +
+          (have ? ' disabled>Added below' : '>Customer bought this') + '</button>') + '</div>';
+      }).join('') + '</div>' : '';
+    $('boughtTitle').innerHTML = '<div class="section-title">Courses bought' + (n ? ' (' + n + ')' : '') + '</div>';
+    $('list').innerHTML = n ? d.courses.map(function (c) {
+      return courseHtml(c, errors && errors[c.key]);
+    }).join('') : '<div class="empty-state">No course added yet.</div>';
+    renderAdder();
     $('removed').innerHTML = d.removed && d.removed.length ?
-      '<p class="removed">Taken off this lead (details kept): ' +
+      '<p class="removed">Removed (details kept): ' +
       d.removed.map(function (r) { return esc(r.name); }).join(', ') + '</p>' : '';
     $('bar').hidden = false;
     $('skip').hidden = !state.popup;
     $('note').textContent = state.dirty.any ? 'Unsaved changes' : '';
+    showTotal();
     fit();
   }
 
-  function collect() {
-    var out = [];
-    document.querySelectorAll('[data-course]').forEach(function (sec) {
-      var values = {};
-      sec.querySelectorAll('[data-key]').forEach(function (el) { values[el.getAttribute('data-key')] = el.value; });
-      out.push({ key: sec.getAttribute('data-course'), values: values });
+  function addCourse(product) {
+    sync();
+    if (bought(product.product_id)) return;
+    var key = 'p:' + product.product_id;
+    var old = state.kept[key] || (state.data.removed || []).filter(function (r) { return r.key === key; })[0];
+    var values = old ? old.values : {};
+    state.data.courses.push({
+      key: key, product_id: product.product_id, name: product.name,
+      price: (old && old.price) || product.price || '', values: values, open: true, complete: false,
+      missing: state.data.fields.filter(function (f) { return f.required && !values[f.key]; })
     });
-    return out;
+    state.adding = false;
+    state.dirty.any = true;
+    render();
+  }
+
+  function removeCourse(key) {
+    sync();
+    state.data.courses = state.data.courses.filter(function (c) {
+      if (c.key === key) state.kept[key] = c;
+      return c.key !== key;
+    });
+    state.dirty.any = true;
+    render();
+  }
+
+  var searchTimer = null;
+  function search() {
+    clearTimeout(searchTimer);
+    var q = $('q').value.trim();
+    if (q.length < 2) { $('results').innerHTML = '<div class="hint">Type at least 2 letters.</div>'; return; }
+    $('results').innerHTML = '<div class="hint">Searching...</div>';
+    searchTimer = setTimeout(function () {
+      api('GET', null, false, '/products?q=' + encodeURIComponent(q)).then(function (data) {
+        if (!$('q') || $('q').value.trim() !== q) return;
+        state.found = data.products || [];
+        $('results').innerHTML = state.found.length ? state.found.map(function (p, i) {
+          var have = bought(p.product_id);
+          return '<button type="button" class="result" data-pick="' + i + '"' + (have ? ' disabled' : '') + '>' +
+            '<span>' + esc(p.name) + '</span><em>' + (have ? 'Added' :
+            (amount(p.price) ? aed(amount(p.price)) : 'No catalog price')) + '</em></button>';
+        }).join('') : '<div class="hint">No course found.</div>';
+        fit();
+        showSearch();
+      }).catch(function (e) {
+        if ($('results')) $('results').innerHTML = '<div class="hint">' + esc(e.message || 'Search failed') + '</div>';
+      });
+    }, 300);
+  }
+
+  function collect() {
+    sync();
+    return state.data.courses.map(function (c) {
+      return { key: c.key, product_id: c.product_id, price: String(c.price || ''), values: c.values || {} };
+    });
   }
 
   function closePopup() { try { BX24.closeApplication(); } catch (e) {} }
@@ -211,7 +348,9 @@
           var bad = data.errors[c.key];
           var mine = sent.filter(function (s) { return s.key === c.key; })[0];
           if (!bad || !mine) return;
-          Object.keys(bad).forEach(function (k) { c.values[k] = mine.values[k]; });
+          Object.keys(bad).forEach(function (k) {
+            if (k === 'price') c.price = mine.price; else c.values[k] = mine.values[k];
+          });
         });
       }
       render(data.errors);
@@ -233,12 +372,24 @@
   }
 
   document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-remove],[data-bought],[data-pick],#add,#closeSearch');
+    if (el) {
+      if (el.hasAttribute('data-remove')) removeCourse(el.getAttribute('data-remove'));
+      else if (el.hasAttribute('data-pick')) addCourse(state.found[+el.getAttribute('data-pick')]);
+      else if (el.hasAttribute('data-bought')) {
+        var id = +el.getAttribute('data-bought');
+        addCourse(state.data.enquired.filter(function (x) { return x.product_id === id; })[0]);
+      } else { sync(); state.adding = el.id === 'add'; render(); if (state.adding) { $('q').focus(); showSearch(); } }
+      return;
+    }
     var head = e.target.closest('.course-head');
-    if (head) { head.parentNode.classList.toggle('closed'); fit(); }
+    if (head && !e.target.closest('.money')) { head.parentNode.classList.toggle('closed'); fit(); }
   });
-  document.addEventListener('input', function () {
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'q') { search(); return; }
     state.dirty.any = true;
     $('note').textContent = 'Unsaved changes';
+    if (e.target.hasAttribute('data-price')) { sync(); showTotal(); }
   });
   $('save').addEventListener('click', save);
   $('skip').addEventListener('click', closePopup);
