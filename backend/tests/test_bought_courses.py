@@ -298,3 +298,32 @@ async def test_switched_off_the_products_are_still_the_order(db_session, bought_
     view = await AdmissionService(db_session).form_view(916)
     assert not view["bought_mode"]
     assert [c["name"] for c in view["courses"]] == ["CHRP Course"]
+
+
+async def test_the_real_client_reads_the_catalog_answers(monkeypatch):
+    """Bitrix answers a list as a list; the other tests never go through that."""
+    import httpx
+
+    from app.integrations import bitrix as module
+
+    answers = {
+        "crm.product.list": [{"ID": "378", "NAME": "CHRP Course", "PRICE": "3500.00000000"},
+                             {"ID": "12686", "NAME": "AI Courses ", "PRICE": None}],
+        "catalog.product.get": {"product": {"id": 12686, "name": "AI Courses ", "type": 3}},
+        "catalog.product.list": {"products": [{"id": 12688}]},
+    }
+
+    class Client:
+        async def post(self, url, **_):
+            return httpx.Response(200, json={"result": answers[url.rsplit("/", 1)[-1]]})
+
+    monkeypatch.setattr(module, "shared_client", lambda: Client())
+    settings = get_settings()
+    settings.bitrix24_webhook_url = "https://bitrix.test/rest/1/x/"
+    client = module.RealBitrixClient(settings)
+    assert await client.search_catalog_courses("c") == [
+        {"product_id": 378, "name": "CHRP Course", "price": "3500.00"},
+        {"product_id": 12686, "name": "AI Courses", "price": ""},
+    ]
+    assert await client.get_catalog_course(12686) == {
+        "product_id": 12688, "name": "AI Courses", "family_id": 12686}

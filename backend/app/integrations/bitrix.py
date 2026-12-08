@@ -4013,14 +4013,15 @@ class RealBitrixClient:
     async def search_catalog_courses(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         """Active catalog products whose name contains the text (variations are not listed
         separately: a course with variations appears once)."""
-        rows = await self._call(
+        # A list answer comes back wrapped; unwrap it before reading the rows.
+        rows = self._scalar(await self._call(
             "crm.product.list",
             {
                 "filter": {"%NAME": str(query or "").strip(), "ACTIVE": "Y"},
                 "select": ["ID", "NAME", "PRICE"],
                 "order": {"NAME": "ASC"},
             },
-        )
+        ))
         found = []
         for row in rows if isinstance(rows, list) else []:
             price = str(row.get("PRICE") or "").strip()
