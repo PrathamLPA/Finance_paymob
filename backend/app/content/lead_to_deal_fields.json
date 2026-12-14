@@ -863,6 +863,12 @@
   "type": "string",
   "why": "values 148/150, same name"
  },
+ "UF_CRM_1797226037661": {
+  "deal": "UF_CRM_6B1FB27C1FA7A",
+  "label": "Course Package",
+  "type": "enumeration",
+  "why": "same name and choices"
+ },
  "UF_CRM_1771499914629": {
   "deal": "UF_CRM_6996F9CA2369A",
   "label": "Mode of Training",

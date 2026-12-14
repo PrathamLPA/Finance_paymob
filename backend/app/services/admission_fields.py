@@ -58,6 +58,12 @@ FIELDS: tuple[AdmissionField, ...] = (
         options=("Offline", "Online", "Hybrid"),
     ),
     AdmissionField(
+        "course_package", "Course package", "select",
+        lead_code="UF_CRM_1797226037661", deal_code="UF_CRM_6B1FB27C1FA7A",
+        options=("Self Paced Package", "Standard Package", "Premium Package"),
+        required=False,
+    ),
+    AdmissionField(
         "batch_type", "Batch type", "select",
         lead_code="UF_CRM_1772455024093", deal_code="UF_CRM_69A5880225A00",
         options=("Public Batch", "Private Batch"),
