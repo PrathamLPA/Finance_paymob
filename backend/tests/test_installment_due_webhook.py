@@ -1,14 +1,19 @@
 """Bitrix BP Outbound webhook → installment due payment link + email."""
 
-from datetime import date, timedelta
+import asyncio
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.integrations.factory import get_bitrix_client, get_email_client
 from app.models.customer_workflow import CustomerWorkflow
-from app.services.installment_notices import next_due_installment, today_in_dubai
+from app.services import daily_check
+from app.services.installment_notices import DUBAI_TZ, next_due_installment, today_in_dubai
+from app.services.payment_threshold_service import PaymentThresholdService
+from app.services.reminder_service import ReminderService
 from tests.conftest import SAMPLE_REGISTRANT
 from tests.test_bitrix_webhook import _finance_deal
 
@@ -351,14 +356,41 @@ def _plan_on_lead(client, seed_lead, db_session, lead_id, due, **extra):
     return deal_id, workflow
 
 
-def test_daily_call_waits_for_the_due_date(client, seed_lead, db_session):
-    tomorrow = today_in_dubai() + timedelta(days=1)
-    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 511, tomorrow)
+def test_calls_wait_until_the_day_before_the_due_date(client, seed_lead, db_session):
+    later = today_in_dubai() + timedelta(days=2)
+    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 511, later)
+    url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
+
+    assert client.post(url).json()["reason"] == "no_unpaid_installment_due"
+    assert client.post(url + "&installment=2").json()["reason"] == "not_due_yet"
+
+
+def test_a_lost_card_gets_no_link(client, seed_lead, db_session):
+    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 516, today_in_dubai())
+    get_bitrix_client()._mock_deals[deal_id]["STAGE_ID"] = "C44:LOSE"
 
     body = client.post(f"/webhooks/bitrix24/installment-due?deal_id={deal_id}").json()
 
-    assert body["status"] == "ignored"
-    assert body["reason"] == "no_unpaid_installment_due"
+    assert body["reason"] == "card_lost"
+
+
+@pytest.mark.asyncio
+async def test_daily_check_runs_once_a_day_and_catches_up(client, seed_lead, db_session):
+    yesterday = today_in_dubai() - timedelta(days=1)
+    _, workflow = _plan_on_lead(client, seed_lead, db_session, 517, yesterday)
+    settings = get_settings()
+    due_time = datetime.combine(today_in_dubai(), time(11, 5), DUBAI_TZ)
+    emails = get_email_client().sent_emails
+    before = len(emails)
+
+    assert await daily_check.run_if_due(db_session, settings, due_time.replace(hour=10)) is None
+    result = await daily_check.run_if_due(db_session, settings, due_time)
+
+    assert result["sent"] == 1 and result["errors"] == 0
+    assert len(emails) == before + 1
+    assert await daily_check.run_if_due(db_session, settings, due_time) is None
+    db_session.refresh(workflow)
+    assert workflow.installment_notices_sent.get("2")
 
 
 def test_daily_call_reminds_once_two_days_later(client, seed_lead, db_session):
@@ -407,4 +439,101 @@ def test_daily_call_queues_cash_only_once(client, seed_lead, db_session):
     assert second["reason"] == "notice_already_sent"
     db_session.refresh(workflow)
     assert workflow.installment_notices_sent.get("2")
+
+
+def test_daily_call_collects_an_unpaid_first_payment_once(client, seed_lead, db_session):
+    later = today_in_dubai() + timedelta(days=30)
+    deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 514, later)
+    workflow.amount_paid = Decimal("1000")
+    db_session.commit()
+    url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
+    emails = get_email_client().sent_emails
+    before = len(emails)
+
+    body = client.post(url).json()
+
+    assert body["status"] == "processed" and body["installment_number"] == 1
+    assert body["payment_url"] and len(emails) > before
+    assert client.post(url).json()["reason"] == "notice_already_sent"
+
+
+def test_daily_call_moves_a_half_paid_card_forward_only(client, seed_lead, db_session):
+    settings = get_settings()
+    later = today_in_dubai() + timedelta(days=30)
+    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 515, later)
+    deals = get_bitrix_client()._mock_deals
+    url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
+
+    deals[deal_id]["STAGE_ID"] = settings.bitrix_finance_invoice_stage_id
+    client.post(url)
+    assert deals[deal_id]["STAGE_ID"] == settings.bitrix_finance_partial_paid_stage_id
+
+    deals[deal_id]["STAGE_ID"] = "C44:FINAL_INVOICE"
+    client.post(url)
+    assert deals[deal_id]["STAGE_ID"] == "C44:FINAL_INVOICE"
+
+
+@pytest.mark.asyncio
+async def test_two_calls_at_once_send_one_email(client, seed_lead, db_session):
+    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 518, today_in_dubai())
+    service = ReminderService(db_session)
+    emails = get_email_client().sent_emails
+    before = len(emails)
+
+    results = await asyncio.gather(
+        service.process_bitrix_installment_due(deal_id),
+        service.process_bitrix_installment_due(deal_id, installment_number=2),
+    )
+
+    assert sorted(r["status"] for r in results) == ["ignored", "processed"]
+    assert len(emails) == before + 1
+
+
+@pytest.mark.asyncio
+async def test_finance_stage_triggers_run_when_they_are_set(client, seed_lead, db_session):
+    settings = get_settings()
+    deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 519, today_in_dubai())
+    bitrix = get_bitrix_client()
+    bitrix._mock_deals[deal_id]["STAGE_ID"] = settings.bitrix_finance_invoice_stage_id
+    bitrix._mock_deal_triggers.clear()
+    codes = {
+        "bitrix_finance_half_paid_trigger_code": "half1",
+        "bitrix_finance_installment_2_trigger_code":
+            "https://x.bitrix24.com/rest/1/k/crm.automation.trigger/?target=DEAL_1&code=two22",
+        "bitrix_finance_fully_paid_trigger_code": "full3",
+    }
+    before = {name: getattr(settings, name) for name in codes}
+    for name, value in codes.items():
+        setattr(settings, name, value)
+    try:
+        client.post(f"/webhooks/bitrix24/installment-due?deal_id={deal_id}")
+        assert [code for _, code in bitrix._mock_deal_triggers] == ["half1", "two22"]
+        # The trigger moves the card, so the app leaves the stage alone.
+        assert bitrix._mock_deals[deal_id]["STAGE_ID"] == settings.bitrix_finance_invoice_stage_id
+
+        db_session.refresh(workflow)
+        workflow.amount_paid = workflow.total_amount
+        db_session.commit()
+        await PaymentThresholdService(db_session).apply_after_payment(
+            workflow, latest_transaction_id="TX-LAST"
+        )
+        assert bitrix._mock_deal_triggers[-1] == (workflow.finance_deal_id, "full3")
+    finally:
+        for name, value in before.items():
+            setattr(settings, name, value)
+
+
+@pytest.mark.asyncio
+async def test_daily_check_sends_a_lost_card_nothing(client, seed_lead, db_session, monkeypatch):
+    deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 520, today_in_dubai())
+    get_bitrix_client()._mock_deals[deal_id]["STAGE_ID"] = "C44:LOSE"
+    # Even when the ordinary reminders would pick the order up.
+    monkeypatch.setattr(ReminderService, "workflows_due_for_reminder", lambda self: [workflow])
+    emails = get_email_client().sent_emails
+    before = len(emails)
+
+    result = await daily_check.run(db_session, get_settings())
+
+    assert result["sent"] == 0 and result["reminders"] == 0
+    assert len(emails) == before
 

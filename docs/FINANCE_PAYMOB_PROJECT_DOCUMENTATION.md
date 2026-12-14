@@ -668,8 +668,14 @@ One Finance-pipeline workflow can replace the per-installment branches: a
 While loop (Paid Status not Fully Paid, stage not lost) that calls the webhook
 **without** `installment`, then pauses until the next day.
 
-- The backend picks the earliest unpaid installment and sends **on its due
-  date** (Dubai date).
+- While the first payment (Installment 1, or 50% without a plan) is unpaid, the
+  call emails the link once.
+- Once 50% is paid, a Finance card still in New or Invoice moves to "50% payment
+  done". Later stages are never pulled back.
+- Limit the workflow to the Finance pipeline, because deal workflows apply to all
+  pipelines.
+- The backend picks the earliest unpaid installment and sends it **one day
+  before its due date** (Dubai date; `INSTALLMENT_SEND_DAYS_BEFORE`).
 - If it is still unpaid two days later, the next call sends one reminder. Cash
   installments are queued once and not repeated.
 - All other calls return `ignored`, so calling every day is safe.
@@ -677,7 +683,22 @@ While loop (Paid Status not Fully Paid, stage not lost) that calls the webhook
 
 The webhook token is a template constant; it is not stored in the file.
 
-### 12.6 Testing without waiting
+### 12.6 Workflow with a daily catch-up (recommended)
+
+- One Finance workflow per card calls the webhook 1 day before each due date
+  (installments 2, 3 and 4) and again 2 days after it.
+- Set `REMINDER_DAILY_ENABLED=true` and `REMINDER_DAILY_HOUR` later than the
+  workflow's time. Once a day the backend sends anything due and not sent, sends
+  the reminders, and stops scanning every five minutes.
+- A card moved to a lost stage gets nothing. A call made more than
+  `INSTALLMENT_SEND_DAYS_BEFORE` days early is ignored.
+- The daily check chases the earliest unpaid installment first.
+- Stage moves: add a "Track inbound webhook" trigger to a Finance stage and put
+  its code in `BITRIX_FINANCE_HALF_PAID_TRIGGER_CODE`,
+  `BITRIX_FINANCE_INSTALLMENT_2_TRIGGER_CODE` or
+  `BITRIX_FINANCE_FULLY_PAID_TRIGGER_CODE`.
+
+### 12.7 Testing without waiting
 
 1. Duplicate the production workflow into a test workflow.
 2. Use a test Finance deal.

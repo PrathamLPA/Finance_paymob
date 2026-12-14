@@ -15,6 +15,7 @@ from app.integrations.factory import get_bitrix_client, get_email_client
 from app.models.customer_workflow import STATUS_PAID, STATUS_THRESHOLD_MET, CustomerWorkflow
 from app.models.payment_session import PaymentSession
 from app.services.installment_notices import (
+    InstallmentSlot,
     is_installment_plan,
     next_due_installment,
     today_in_dubai,
@@ -24,6 +25,11 @@ from app.services.payment_session_service import PaymentSessionService
 from app.services.email_validation import is_valid_email
 
 logger = logging.getLogger(__name__)
+
+
+# A Bitrix rule and the daily check can ask about the same card at the same moment.
+# One call at a time, so the second one sees what the first one sent.
+_INSTALLMENT_LOCK = asyncio.Lock()
 
 
 class ReminderService:
@@ -89,6 +95,61 @@ class ReminderService:
             sent_on = slot.due_date
         return today_in_dubai() >= max(sent_on, slot.due_date) + timedelta(days=2)
 
+    def _first_payment_open(self, workflow: CustomerWorkflow) -> bool:
+        """Installment 1 (or, without a plan, the required share) is not paid yet."""
+        from app.services.installment_plan import charge_installment_number_for_workflow
+
+        number = charge_installment_number_for_workflow(workflow)
+        if number is not None:
+            return number == 1
+        return not workflow.meets_required_percent(self.settings.payment_required_percent)
+
+    async def _collect_first_payment(self, workflow: CustomerWorkflow, lead: dict) -> dict:
+        """Email the first link (or queue cash) once. An installment plan gets one
+        reminder; others are already reminded by the app's own scheduler."""
+        from app.services.payment_mode import resolve_is_cash_payment_mode
+
+        result = {"workflow_id": workflow.id, "installment_number": 1}
+        sent = self._notices_sent(workflow)
+        repeat = "1" in sent
+        pays_cash = await resolve_is_cash_payment_mode(
+            lead, installment_number=1, settings=self.settings, bitrix=self.bitrix
+        )
+        if repeat:
+            try:
+                first = date.fromisoformat(str(sent["1"]))
+            except ValueError:
+                first = today_in_dubai()
+            if (
+                pays_cash
+                or not is_installment_plan(lead, self.settings)
+                or not self._reminder_due(sent, InstallmentSlot(1, first, None))
+            ):
+                return {**result, "status": "ignored", "reason": "notice_already_sent"}
+
+        session = await self.send_reminder(workflow, lead_override=lead)
+        if session is None and not pays_cash:
+            return {**result, "status": "ignored", "reason": "link_not_sent"}
+
+        self.db.refresh(workflow)
+        sent = self._notices_sent(workflow)
+        today = today_in_dubai().isoformat()
+        sent.setdefault("1", today)
+        sent.setdefault("1:sent_on", today)
+        if repeat:
+            sent["1:reminded"] = today
+        workflow.installment_notices_sent = sent
+        flag_modified(workflow, "installment_notices_sent")
+        self.db.commit()
+        return {
+            **result,
+            "status": "processed",
+            "source": "bitrix_installment_due",
+            "payment_url": (
+                self.session_service.build_payment_url(session.token) if session else None
+            ),
+        }
+
     def _installment_notice_pending(self, workflow: CustomerWorkflow, lead: dict) -> bool:
         if not self.settings.installment_due_notices_enabled:
             return False
@@ -128,6 +189,8 @@ class ReminderService:
             return []
 
         interval = timedelta(hours=self.settings.reminder_interval_hours)
+        if self.settings.reminder_daily_enabled:
+            interval -= timedelta(hours=1)
         now = self._utcnow()
         workflows = self.db.scalars(
             select(CustomerWorkflow).where(
@@ -249,8 +312,8 @@ class ReminderService:
                     lead=lead,
                     due_amount=plan.amount,
                     installment_number=number_for_mode,
-                    entity_type="LEAD",
-                    entity_id=workflow.bitrix_lead_id,
+                    entity_type="DEAL" if workflow.finance_deal_id else "LEAD",
+                    entity_id=workflow.finance_deal_id or workflow.bitrix_lead_id,
                     charge_source=plan.source,
                     amount_locked=plan.locked,
                 )
@@ -462,10 +525,23 @@ class ReminderService:
         *,
         installment_number: int | None = None,
     ) -> dict:
+        async with _INSTALLMENT_LOCK:
+            self.db.expire_all()
+            return await self._installment_due(
+                finance_deal_id, installment_number=installment_number
+            )
+
+    async def _installment_due(
+        self,
+        finance_deal_id: int,
+        *,
+        installment_number: int | None,
+    ) -> dict:
         """Issue Paymob link + client email when Bitrix BP fires for an installment due date.
 
-        Safe to call every day: it sends on the due date, reminds once two days
-        later if still unpaid, and otherwise ignores the call.
+        Safe to call every day: it sends from ``installment_send_days_before`` days
+        ahead of the due date, reminds once two days after the due date if still
+        unpaid, and otherwise ignores the call.
 
         Independent of ``installment_due_notices_enabled`` (that flag only gates the poller).
         Idempotent per installment number via ``installment_notices_sent``.
@@ -479,6 +555,14 @@ class ReminderService:
             )
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
+
+        stage = str((deal or {}).get("STAGE_ID") or "") if isinstance(deal, dict) else ""
+        if stage.endswith((":LOSE", ":APOLOGY")):
+            return {"status": "ignored", "reason": "card_lost", "workflow_id": workflow.id}
+
+        from app.services.payment_threshold_service import PaymentThresholdService
+
+        await PaymentThresholdService(self.db, self.settings).move_to_half_paid(workflow)
 
         # Threshold % (e.g. 50%) can already be met while Installment 2+ is still unpaid.
         if (workflow.total_amount or 0) <= 0 or workflow.remaining_balance <= 0:
@@ -505,6 +589,9 @@ class ReminderService:
         # Finance tunnel often holds installment UFs while the converted lead does not.
         lead = self._merge_deal_installment_fields(lead, deal if isinstance(deal, dict) else {})
 
+        if installment_number is None and self._first_payment_open(workflow):
+            return await self._collect_first_payment(workflow, lead)
+
         if not is_installment_plan(lead, self.settings):
             return {
                 "status": "ignored",
@@ -526,12 +613,23 @@ class ReminderService:
                     "workflow_id": workflow.id,
                     "installment_number": installment_number,
                 }
+            # A rule still waiting on an old date must not send weeks early.
+            if today_in_dubai() < slot.due_date - timedelta(
+                days=self.settings.installment_send_days_before
+            ):
+                return {
+                    "status": "ignored",
+                    "reason": "not_due_yet",
+                    "workflow_id": workflow.id,
+                    "installment_number": installment_number,
+                }
         else:
             slot = next_due_installment(
                 lead,
                 self.settings,
                 amount_paid=workflow.amount_paid,
                 today=today_in_dubai(),
+                early_days=self.settings.installment_send_days_before,
             )
 
         if slot is None:
@@ -589,6 +687,10 @@ class ReminderService:
         workflow.installment_notices_sent = sent
         flag_modified(workflow, "installment_notices_sent")
         self.db.commit()
+        if slot.number == 2 and not repeat:
+            await PaymentThresholdService(self.db, self.settings).fire_trigger(
+                workflow, self.settings.bitrix_finance_installment_2_trigger_code
+            )
 
         return {
             "status": "processed",
@@ -599,7 +701,7 @@ class ReminderService:
             "payment_url": payment_url,
         }
 
-    async def process_due_reminders(self) -> dict:
+    async def process_due_reminders(self, skip: set[int] | None = None) -> dict:
         open_workflows = self.db.scalars(
             select(CustomerWorkflow).where(
                 CustomerWorkflow.reminders_enabled.is_(True),
@@ -631,7 +733,7 @@ class ReminderService:
                     )
         self.db.commit()
 
-        due = self.workflows_due_for_reminder()
+        due = [w for w in self.workflows_due_for_reminder() if w.id not in (skip or ())]
         sent = 0
         errors: list[str] = []
         for workflow in due:

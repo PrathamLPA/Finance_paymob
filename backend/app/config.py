@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     # enquiry lead whose course was not bought. The whole trigger URL also works. Empty:
     # the app sets the stage itself.
     bitrix_lead_lost_trigger_code: str = ""
+    # "Track inbound webhook" triggers on Finance stages (code, or the whole trigger URL).
+    # The stage that holds each trigger is where Bitrix moves the card.
+    bitrix_finance_half_paid_trigger_code: str = ""
+    bitrix_finance_installment_2_trigger_code: str = ""
+    bitrix_finance_fully_paid_trigger_code: str = ""
     bitrix_lead_payment_stage_id: str = "LEAD_PAYMENT"
     bitrix_finance_generate_link_stage_id: str = "FINANCE_GENERATE_LINK"
     # Bitrix deal CATEGORY_ID for "Sales" (the convert-to-deal picker)
@@ -523,6 +528,12 @@ class Settings(BaseSettings):
     # Poller-based installment due emails. Prefer Bitrix BP Outbound webhook
     # → POST /webhooks/bitrix24/installment-due instead of scanning every N minutes.
     installment_due_notices_enabled: bool = False
+    # One run a day (Dubai time) instead of reminders every poll. It sends whatever is
+    # due and not yet sent, so a missed Bitrix trigger is caught up.
+    reminder_daily_enabled: bool = False
+    reminder_daily_hour: int = 11
+    # How many days before its due date an installment is sent.
+    installment_send_days_before: int = 1
 
     @field_validator("database_url")
     @classmethod

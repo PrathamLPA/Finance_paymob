@@ -39,6 +39,7 @@ Path(settings.storage_path, "pdfs").mkdir(parents=True, exist_ok=True)
 async def _reminder_scheduler_loop() -> None:
     """Periodically process payment reminders while the API is running."""
     from app.db.session import SessionLocal
+    from app.services import daily_check
     from app.services.reminder_service import ReminderService
 
     poll = max(30, settings.reminder_scheduler_poll_seconds)
@@ -46,9 +47,13 @@ async def _reminder_scheduler_loop() -> None:
         try:
             db = SessionLocal()
             try:
-                result = await ReminderService(db).process_due_reminders()
-                if result.get("sent"):
-                    logger.info("Reminder scheduler: %s", result)
+                if settings.reminder_daily_enabled:
+                    # The poll only looks at the clock; the work happens once a day.
+                    await daily_check.run_if_due(db, settings)
+                else:
+                    result = await ReminderService(db).process_due_reminders()
+                    if result.get("sent"):
+                        logger.info("Reminder scheduler: %s", result)
             finally:
                 db.close()
         except asyncio.CancelledError:

@@ -68,11 +68,11 @@ def test_threshold_payment_unlocks_finance_stage_and_stops_reminders(client, see
     assert workflow.threshold_met_at is not None
 
     bitrix = get_bitrix_client()
-    # Threshold stage moves the Finance card; until tunnel exists, Sales deal is updated.
+    # No threshold stage is configured, so no card is sent to a made-up stage.
     deal_id = workflow.finance_deal_id or workflow.sales_deal_id
     assert deal_id is not None
     deal = bitrix._mock_deals[deal_id]
-    assert deal["STAGE_ID"] == "FINANCE_THRESHOLD_MET"
+    assert deal.get("STAGE_ID") != "FINANCE_THRESHOLD_MET"
     assert deal.get("UF_CRM_PAYMENT_PERCENTAGE") == "50.00"
     assert deal.get("UF_CRM_PAYMENT_STATUS") == STATUS_THRESHOLD_MET
 
@@ -355,3 +355,27 @@ def test_reminder_retries_paymob_after_email_fixed(client, seed_lead, db_session
     db_session.refresh(workflow)
     assert (workflow.customer_email or "").lower() == "fixed@example.com"
     assert workflow.last_paymob_failure_hash is None
+
+
+@pytest.mark.asyncio
+async def test_half_payment_moves_the_finance_card(db_session):
+    from app.services.payment_threshold_service import PaymentThresholdService
+
+    workflow = CustomerWorkflow(
+        bitrix_lead_id=305,
+        finance_deal_id=9003,
+        customer_email="half@test.com",
+        total_amount=Decimal("1000.00"),
+        amount_paid=Decimal("500.00"),
+        currency="AED",
+    )
+    db_session.add(workflow)
+    db_session.commit()
+    service = PaymentThresholdService(db_session)
+    bitrix = get_bitrix_client()
+    bitrix._mock_deals[9003] = {"ID": 9003, "STAGE_ID": service.settings.bitrix_finance_invoice_stage_id}
+
+    await service.apply_after_payment(workflow, latest_transaction_id="TX-HALF")
+
+    assert bitrix._mock_deals[9003]["STAGE_ID"] == service.settings.bitrix_finance_partial_paid_stage_id
+
