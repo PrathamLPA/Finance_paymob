@@ -15,6 +15,7 @@ from app.integrations.factory import get_bitrix_client, get_email_client
 from app.models.customer_workflow import STATUS_PAID, STATUS_THRESHOLD_MET, CustomerWorkflow
 from app.models.payment_session import PaymentSession
 from app.services.installment_notices import (
+    DUBAI_TZ,
     InstallmentSlot,
     is_installment_plan,
     next_due_installment,
@@ -111,6 +112,16 @@ class ReminderService:
 
         result = {"workflow_id": workflow.id, "installment_number": 1}
         sent = self._notices_sent(workflow)
+        # The invoice already carried the first link: count that as the first send.
+        if "1" not in sent and workflow.last_reminder_at is not None:
+            sent_at = workflow.last_reminder_at
+            if sent_at.tzinfo is None:
+                sent_at = sent_at.replace(tzinfo=timezone.utc)
+            day = sent_at.astimezone(DUBAI_TZ).date().isoformat()
+            sent = {**sent, "1": day, "1:sent_on": day}
+            workflow.installment_notices_sent = sent
+            flag_modified(workflow, "installment_notices_sent")
+            self.db.commit()
         repeat = "1" in sent
         pays_cash = await resolve_is_cash_payment_mode(
             lead, installment_number=1, settings=self.settings, bitrix=self.bitrix

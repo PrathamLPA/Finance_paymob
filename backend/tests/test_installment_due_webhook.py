@@ -445,6 +445,7 @@ def test_daily_call_collects_an_unpaid_first_payment_once(client, seed_lead, db_
     later = today_in_dubai() + timedelta(days=30)
     deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 514, later)
     workflow.amount_paid = Decimal("1000")
+    workflow.last_reminder_at = None  # no link has gone out yet
     db_session.commit()
     url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
     emails = get_email_client().sent_emails
@@ -455,6 +456,21 @@ def test_daily_call_collects_an_unpaid_first_payment_once(client, seed_lead, db_
     assert body["status"] == "processed" and body["installment_number"] == 1
     assert body["payment_url"] and len(emails) > before
     assert client.post(url).json()["reason"] == "notice_already_sent"
+
+
+def test_first_link_is_not_sent_again_right_after_the_invoice(client, seed_lead, db_session):
+    later = today_in_dubai() + timedelta(days=30)
+    deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 521, later)
+    workflow.amount_paid = Decimal("0")
+    workflow.last_reminder_at = datetime.now(DUBAI_TZ)  # the invoice just went out
+    db_session.commit()
+    emails = get_email_client().sent_emails
+    before = len(emails)
+
+    body = client.post(f"/webhooks/bitrix24/installment-due?deal_id={deal_id}").json()
+
+    assert body["reason"] == "notice_already_sent"
+    assert len(emails) == before
 
 
 def test_daily_call_moves_a_half_paid_card_forward_only(client, seed_lead, db_session):
