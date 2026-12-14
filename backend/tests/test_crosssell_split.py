@@ -254,6 +254,45 @@ def test_a_cross_sell_copy_never_gets_a_payment_link(client, db_session, split_r
     assert db_session.scalars(select(PaymentSession)).all() == []
 
 
+def _lead_webhook(client, lead_id):
+    return client.post(
+        "/webhooks/bitrix24",
+        data={"document_id[0]": "crm", "document_id[1]": "CCrmDocumentLead",
+              "document_id[2]": f"LEAD_{lead_id}", "code": "bitrix24.webhook"},
+    ).json()
+
+
+def test_a_skipped_link_is_explained_on_the_lead_once(client, db_session, split_ready):
+    bitrix = _lead(721)
+    bitrix._mock_leads[721]["STATUS_ID"] = get_settings().bitrix_lead_payment_stage_id
+    bitrix._mock_leads[721][KEY] = "LP-1-xs-1"
+    _lead_webhook(client, 721)
+    _lead_webhook(client, 721)  # Bitrix fires again on every edit
+    notes = [c["COMMENT"] for c in bitrix._mock_comments[("LEAD", 721)] if "No payment link" in c["COMMENT"]]
+    assert len(notes) == 1 and "LP-1-xs-1" in notes[0]
+
+
+def test_a_hand_made_copy_of_a_cross_sell_lead_is_not_taken_for_paid(client, db_session, split_ready):
+    bitrix = _lead(722)
+    original = bitrix._mock_leads[722]
+    original["STATUS_ID"] = get_settings().bitrix_lead_payment_stage_id
+    original[KEY] = "LP-700-xs-1"
+    workflow = _workflow(db_session, 700)
+    db_session.add(LeadSplit(
+        workflow_id=workflow.id, parent_lead_id=700, split_key="LP-700-xs-1",
+        course_key="p:1500", course_name="CMA", rows=[], amount=Decimal("1"), child_lead_id=722,
+    ))
+    db_session.commit()
+    _lead(723)
+    bitrix._mock_leads[723]["STATUS_ID"] = get_settings().bitrix_lead_payment_stage_id
+    bitrix._mock_leads[723][KEY] = "LP-700-xs-1"  # carried over by the copy
+
+    assert _lead_webhook(client, 723).get("reason") != "cross_sell_lead"
+    assert bitrix._mock_leads[723][KEY] == ""
+    assert _lead_webhook(client, 722)["reason"] == "cross_sell_lead"  # the real one stays paid
+    assert original[KEY] == "LP-700-xs-1"
+
+
 async def test_a_retry_after_a_failed_first_attempt_still_trims_the_parent_and_shares_correctly(
     db_session, split_ready, monkeypatch
 ):

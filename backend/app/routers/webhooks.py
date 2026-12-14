@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db.session import get_db
 from app.integrations.paymob import extract_transaction_obj
+from app.models.lead_split import LeadSplit
 from app.services.payment_readiness import PaymentNotReady
 from app.services.price_approval_service import PriceApprovalPending
 from app.services.cash_collection_service import CashCollectionQueued
@@ -20,6 +21,52 @@ from app.services.workflow_orchestrator import WorkflowOrchestrator
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+# Cross-sell leads already told why they get no link (once per arrival in the stage).
+_explained_cross_sell: set[int] = set()
+
+
+async def _drop_copied_split_key(
+    db: Session, bitrix: Any, lead_id: int, field: str, split_key: str
+) -> bool:
+    """A Cross-sell lead copied by hand carries the original's key and would be taken for
+    paid. The split record says which lead the key was made for: on any other, clear it."""
+    split = db.scalar(select(LeadSplit).where(LeadSplit.split_key == split_key))
+    if split is None or not split.child_lead_id or int(split.child_lead_id) == int(lead_id):
+        return False
+    logger.info(
+        "Copied cross-sell key cleared | lead_id=%s key=%s belongs_to=%s",
+        lead_id, split_key, split.child_lead_id,
+    )
+    try:
+        await bitrix.update_lead_fields(lead_id, {field: ""})
+    except Exception:
+        logger.exception("Copied cross-sell key not cleared | lead_id=%s", lead_id)
+    return True
+
+
+async def _explain_cross_sell_skip(
+    bitrix: Any, lead_id: int, split_key: str, *, at_payment_stage: bool
+) -> None:
+    """Say on the lead why moving it to the payment stage made no link."""
+    if not at_payment_stage:
+        _explained_cross_sell.discard(lead_id)
+        return
+    if lead_id in _explained_cross_sell:
+        return
+    _explained_cross_sell.add(lead_id)
+    try:
+        await bitrix.add_timeline_comment(
+            entity_type="LEAD",
+            entity_id=lead_id,
+            comment=(
+                f'No payment link: "Cross-sell of lead" is {split_key}, so this lead is an '
+                "extra course of an order that is already paid. If this is a new order, clear "
+                "that field and move the lead to the payment stage again."
+            ),
+        )
+    except Exception:
+        logger.exception("Cross-sell skip not noted | lead_id=%s", lead_id)
 
 
 def _redact_sensitive(value: Any) -> Any:
@@ -627,10 +674,19 @@ async def bitrix24_webhook(
         stage_id = str(lead.get("STATUS_ID") or "")
         summary = _lead_summary(lead)
         cross_sell_key = (settings.bitrix_field_lead_crosssell_key or "").strip()
-        if cross_sell_key and lead.get(cross_sell_key):
-            # A copy made by the cross-sell split is already paid for: it must never get
+        split_key = str(lead.get(cross_sell_key) or "").strip() if cross_sell_key else ""
+        if split_key and await _drop_copied_split_key(
+            db, orchestrator.bitrix, lead_id, cross_sell_key, split_key
+        ):
+            lead[cross_sell_key] = ""
+        elif split_key:
+            # A lead made by the cross-sell split is already paid for: it must never get
             # a payment link, whichever stage it lands in.
             logger.info("SKIP payment link | lead_id=%s reason=cross_sell_lead", lead_id)
+            await _explain_cross_sell_skip(
+                orchestrator.bitrix, lead_id, split_key,
+                at_payment_stage=stage_id == settings.bitrix_lead_payment_stage_id,
+            )
             return {"status": "ignored", "reason": "cross_sell_lead", "lead_id": lead_id}
         if stage_id != settings.bitrix_lead_payment_stage_id:
             # Bitrix fires on every lead edit; only the payment stage is interesting.

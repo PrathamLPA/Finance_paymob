@@ -304,6 +304,7 @@ class OrderCards:
                 self.db, self.settings, self.bitrix, card_lead, int(deal["ID"])
             )
 
+        refused = ""
         for kind, card in cards.items():
             deal_id = int(card["ID"])
             # Fields the Sales card got after the robots copied it.
@@ -317,7 +318,18 @@ class OrderCards:
                 {**late, **details, **instalments,
                  "OPPORTUNITY": str(order_total.quantize(Decimal("0.01")))},
             )
-            await self.bitrix.set_deal_rows(deal_id, all_rows)
+            try:
+                await self.bitrix.set_deal_rows(deal_id, all_rows)
+            except Exception as exc:
+                if "not enough stock" not in str(exc).lower():
+                    raise
+                # Bitrix will not list a course that tracks stock and has none. The card
+                # keeps the Products it has; the rest of it is still filled.
+                refused = str(exc).split("): ", 1)[-1]
+                logger.warning(
+                    "Courses not written on the card | lead=%s deal=%s | %s",
+                    lead_id, deal_id, refused,
+                )
             # A revenue card records one payment only: written once, never updated.
             if kind != "current_revenue" or first_time:
                 await self.bitrix.update_deal_payment_summary(deal_id, summary)
@@ -355,6 +367,11 @@ class OrderCards:
                 f"Total {summary.total_amount:,.2f} {summary.currency}, paid {summary.amount_paid:,.2f}, "
                 f"remaining {summary.remaining_balance:,.2f}"
             )
+            if refused:
+                lines.append(
+                    f"Products on the money cards were not updated: {refused}. "
+                    "Turn off stock tracking for that course in the catalog."
+                )
             await self.bitrix.add_timeline_comment(
                 entity_type="deal", entity_id=int(cards["finance"]["ID"]), comment="\n".join(lines)
             )

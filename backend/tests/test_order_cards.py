@@ -166,3 +166,20 @@ async def test_the_money_cards_carry_every_courses_admission_costs(db_session, s
     )
 
     assert any(str(value).startswith("350") for value in details.values()), details
+
+
+async def test_a_course_without_stock_does_not_block_the_order_cards(db_session, split_ready, monkeypatch):
+    bitrix = _lead(807)
+    workflow = _workflow(db_session, 807)
+    await CrossSellSplit(db_session).split(workflow, fire_trigger=True)
+    sales_id = _robots(bitrix, 807)
+
+    async def refuse(deal_id, rows):
+        raise RuntimeError('crm.deal.productrows.set failed (400 ERROR_CORE): Not enough stock of "ACCA"')
+
+    monkeypatch.setattr(bitrix, "set_deal_rows", refuse)
+    service = OrderCards(db_session)
+    assert (await service.complete(workflow))["status"] == "completed"
+    assert bitrix._mock_deals[sales_id + 1][PAID_DEAL] == "5000.00"
+    assert service.unfinished_parents() == []  # not retried for ever
+    assert 'Not enough stock of "ACCA"' in bitrix._mock_comments[("DEAL", sales_id + 1)][0]["COMMENT"]
