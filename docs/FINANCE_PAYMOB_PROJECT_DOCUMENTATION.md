@@ -662,7 +662,22 @@ The backend:
 Bitrix treats HTTP 200 as delivered, so operators must inspect JSON/log fields
 `status`, `reason`, `installment`, and `payment_url`.
 
-### 12.5 Testing without waiting
+### 12.5 Daily loop (one workflow for all installments)
+
+One Finance-pipeline workflow can replace the per-installment branches: a
+While loop (Paid Status not Fully Paid, stage not lost) that calls the webhook
+**without** `installment`, then pauses until the next day.
+
+- The backend picks the earliest unpaid installment and sends **on its due
+  date** (Dubai date).
+- If it is still unpaid two days later, the next call sends one reminder. Cash
+  installments are queued once and not repeated.
+- All other calls return `ignored`, so calling every day is safe.
+- A later installment is not sent while an earlier one is unpaid.
+
+The webhook token is a template constant; it is not stored in the file.
+
+### 12.6 Testing without waiting
 
 1. Duplicate the production workflow into a test workflow.
 2. Use a test Finance deal.

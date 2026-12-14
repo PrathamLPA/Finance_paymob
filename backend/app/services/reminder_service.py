@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
@@ -78,6 +78,16 @@ class ReminderService:
     def _notices_sent(self, workflow: CustomerWorkflow) -> dict:
         raw = workflow.installment_notices_sent
         return dict(raw) if isinstance(raw, dict) else {}
+
+    def _reminder_due(self, sent: dict, slot) -> bool:
+        """One reminder, two days after the first notice (never before due + 2)."""
+        if f"{slot.number}:reminded" in sent:
+            return False
+        try:
+            sent_on = date.fromisoformat(str(sent.get(f"{slot.number}:sent_on")))
+        except ValueError:
+            sent_on = slot.due_date
+        return today_in_dubai() >= max(sent_on, slot.due_date) + timedelta(days=2)
 
     def _installment_notice_pending(self, workflow: CustomerWorkflow, lead: dict) -> bool:
         if not self.settings.installment_due_notices_enabled:
@@ -163,6 +173,7 @@ class ReminderService:
         early_days: int = 0,
         force_installment_number: int | None = None,
         lead_override: dict | None = None,
+        repeat: bool = False,
     ) -> PaymentSession | None:
         from app.services.installment_charge import ChargePlan
         from app.services.installment_plan import resolve_first_charge_for_workflow
@@ -367,7 +378,7 @@ class ReminderService:
                 amount_paid=workflow.amount_paid,
                 installment_number=force_installment_number,
             )
-            if slot and str(slot.number) in self._notices_sent(workflow):
+            if slot and str(slot.number) in self._notices_sent(workflow) and not repeat:
                 slot = None
         elif self.settings.installment_due_notices_enabled and is_installment_plan(lead, self.settings):
             slot = next_due_installment(
@@ -427,6 +438,7 @@ class ReminderService:
         if slot:
             sent = self._notices_sent(workflow)
             sent[str(slot.number)] = slot.due_date.isoformat()
+            sent.setdefault(f"{slot.number}:sent_on", today_in_dubai().isoformat())
             workflow.installment_notices_sent = sent
             flag_modified(workflow, "installment_notices_sent")
 
@@ -451,6 +463,9 @@ class ReminderService:
         installment_number: int | None = None,
     ) -> dict:
         """Issue Paymob link + client email when Bitrix BP fires for an installment due date.
+
+        Safe to call every day: it sends on the due date, reminds once two days
+        later if still unpaid, and otherwise ignores the call.
 
         Independent of ``installment_due_notices_enabled`` (that flag only gates the poller).
         Idempotent per installment number via ``installment_notices_sent``.
@@ -497,7 +512,6 @@ class ReminderService:
                 "workflow_id": workflow.id,
             }
 
-        # Bitrix Pause wakes 1 day before due — allow early_days=1.
         if installment_number is not None:
             slot = unpaid_installment_by_number(
                 lead,
@@ -518,7 +532,6 @@ class ReminderService:
                 self.settings,
                 amount_paid=workflow.amount_paid,
                 today=today_in_dubai(),
-                early_days=1,
             )
 
         if slot is None:
@@ -528,7 +541,19 @@ class ReminderService:
                 "workflow_id": workflow.id,
             }
 
-        if str(slot.number) in self._notices_sent(workflow):
+        from app.services.payment_mode import resolve_is_cash_payment_mode
+
+        key = str(slot.number)
+        pays_cash = await resolve_is_cash_payment_mode(
+            lead,
+            installment_number=slot.number,
+            settings=self.settings,
+            bitrix=self.bitrix,
+            allow_cross_installment_fallback=False,
+        )
+        repeat = key in self._notices_sent(workflow)
+        # Cash is collected at the desk, so it is queued once and never repeated.
+        if repeat and (pays_cash or not self._reminder_due(self._notices_sent(workflow), slot)):
             return {
                 "status": "ignored",
                 "reason": "notice_already_sent",
@@ -539,29 +564,31 @@ class ReminderService:
         # Reuse send_reminder charge/email path (poller flag does not gate this webhook).
         session = await self.send_reminder(
             workflow,
-            early_days=1,
             force_installment_number=slot.number,
             lead_override=lead,
+            repeat=repeat,
+        )
+        if session is None and not pays_cash:
+            # Nothing went out (for example a bad email): try again on the next call.
+            return {
+                "status": "ignored",
+                "reason": "link_not_sent",
+                "workflow_id": workflow.id,
+                "installment_number": slot.number,
+            }
+        payment_url = (
+            self.session_service.build_payment_url(session.token) if session else None
         )
 
-        payment_url = None
-        if session is not None:
-            payment_url = self.session_service.build_payment_url(session.token)
-        elif workflow.finance_deal_id:
-            try:
-                deal = await self.bitrix.get_deal(workflow.finance_deal_id)
-                payment_url = (deal or {}).get(self.settings.bitrix_field_payment_link)
-            except Exception:
-                payment_url = None
-
-        # send_reminder marks notices_sent when it emailed the installment slot.
         self.db.refresh(workflow)
-        if str(slot.number) not in self._notices_sent(workflow) and payment_url:
-            sent = self._notices_sent(workflow)
-            sent[str(slot.number)] = slot.due_date.isoformat()
-            workflow.installment_notices_sent = sent
-            flag_modified(workflow, "installment_notices_sent")
-            self.db.commit()
+        sent = self._notices_sent(workflow)
+        sent[key] = slot.due_date.isoformat()
+        sent.setdefault(f"{key}:sent_on", today_in_dubai().isoformat())
+        if repeat:
+            sent[f"{key}:reminded"] = today_in_dubai().isoformat()
+        workflow.installment_notices_sent = sent
+        flag_modified(workflow, "installment_notices_sent")
+        self.db.commit()
 
         return {
             "status": "processed",

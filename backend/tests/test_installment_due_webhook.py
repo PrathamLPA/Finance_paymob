@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.integrations.factory import get_bitrix_client, get_email_client
 from app.models.customer_workflow import CustomerWorkflow
-from app.services.installment_notices import next_due_installment
+from app.services.installment_notices import next_due_installment, today_in_dubai
 from tests.conftest import SAMPLE_REGISTRANT
 from tests.test_bitrix_webhook import _finance_deal
 
@@ -322,3 +322,89 @@ def test_installment_due_resolves_orphan_finance_deal_via_contact(client, seed_l
 
     db_session.refresh(workflow)
     assert workflow.finance_deal_id == finance_id
+
+
+def _plan_on_lead(client, seed_lead, db_session, lead_id, due, **extra):
+    """A half-paid two-instalment order whose second instalment falls on `due`."""
+    settings = get_settings()
+    deal_id = _finance_deal(client, seed_lead, db_session, lead_id)
+    bitrix = get_bitrix_client()
+    workflow = db_session.scalar(
+        select(CustomerWorkflow).where(CustomerWorkflow.bitrix_lead_id == lead_id)
+    )
+    bitrix._mock_leads[lead_id].update(
+        {
+            settings.bitrix_field_client_email: "loop@test.com",
+            settings.bitrix_field_installment_count: 2,
+            settings.bitrix_field_installment_1: "5000",
+            settings.bitrix_field_installment_1_date: "2026-01-01",
+            settings.bitrix_field_installment_2: "5000",
+            settings.bitrix_field_installment_2_due_date: due.isoformat(),
+            **extra,
+        }
+    )
+    workflow.bitrix_lead_payload = dict(bitrix._mock_leads[lead_id])
+    workflow.total_amount = Decimal("10000")
+    workflow.amount_paid = Decimal("5000")
+    workflow.installment_notices_sent = None
+    db_session.commit()
+    return deal_id, workflow
+
+
+def test_daily_call_waits_for_the_due_date(client, seed_lead, db_session):
+    tomorrow = today_in_dubai() + timedelta(days=1)
+    deal_id, _ = _plan_on_lead(client, seed_lead, db_session, 511, tomorrow)
+
+    body = client.post(f"/webhooks/bitrix24/installment-due?deal_id={deal_id}").json()
+
+    assert body["status"] == "ignored"
+    assert body["reason"] == "no_unpaid_installment_due"
+
+
+def test_daily_call_reminds_once_two_days_later(client, seed_lead, db_session):
+    today = today_in_dubai()
+    deal_id, workflow = _plan_on_lead(client, seed_lead, db_session, 512, today)
+    url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
+    emails = get_email_client().sent_emails
+
+    assert client.post(url).json()["status"] == "processed"
+    after_first = len(emails)
+    assert client.post(url).json()["reason"] == "notice_already_sent"
+
+    # Two days pass.
+    db_session.refresh(workflow)
+    earlier = (today - timedelta(days=2)).isoformat()
+    workflow.installment_notices_sent = {"2": earlier, "2:sent_on": earlier}
+    workflow.bitrix_lead_payload = dict(workflow.bitrix_lead_payload)
+    db_session.commit()
+    lead = get_bitrix_client()._mock_leads[512]
+    lead[get_settings().bitrix_field_installment_2_due_date] = earlier
+
+    assert client.post(url).json()["status"] == "processed"
+    assert len(emails) > after_first
+    assert "Installment 2" in emails[-1]["subject"]
+    after_reminder = len(emails)
+    assert client.post(url).json()["reason"] == "notice_already_sent"
+    assert len(emails) == after_reminder
+
+
+def test_daily_call_queues_cash_only_once(client, seed_lead, db_session):
+    settings = get_settings()
+    today = today_in_dubai()
+    deal_id, workflow = _plan_on_lead(
+        client,
+        seed_lead,
+        db_session,
+        513,
+        today - timedelta(days=5),
+        **{settings.bitrix_field_payment_2_mode: "5774"},
+    )
+    url = f"/webhooks/bitrix24/installment-due?deal_id={deal_id}"
+
+    assert client.post(url).json()["status"] == "processed"
+    second = client.post(url).json()
+
+    assert second["reason"] == "notice_already_sent"
+    db_session.refresh(workflow)
+    assert workflow.installment_notices_sent.get("2")
+
