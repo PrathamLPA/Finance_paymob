@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Bitrix "Track inbound webhook" URL. Must contain {{ID}} for the lead id.
     # Called only after the first invoice is published and emailed successfully.
     bitrix_invoice_sent_trigger_url: str = ""
+    # Code of the "Track inbound webhook" trigger on the Deal Lost lead stage, run for an
+    # enquiry lead whose course was not bought. The whole trigger URL also works. Empty:
+    # the app sets the stage itself.
+    bitrix_lead_lost_trigger_code: str = ""
     bitrix_lead_payment_stage_id: str = "LEAD_PAYMENT"
     bitrix_finance_generate_link_stage_id: str = "FINANCE_GENERATE_LINK"
     # Bitrix deal CATEGORY_ID for "Sales" (the convert-to-deal picker)

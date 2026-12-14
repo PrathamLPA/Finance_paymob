@@ -291,6 +291,7 @@ def test_a_hand_made_copy_of_a_cross_sell_lead_is_not_taken_for_paid(client, db_
     assert bitrix._mock_leads[723][KEY] == ""
     assert _lead_webhook(client, 722)["reason"] == "cross_sell_lead"  # the real one stays paid
     assert original[KEY] == "LP-700-xs-1"
+    assert not [c for c in bitrix._mock_comments[("LEAD", 722)] if "No payment link" in c["COMMENT"]]
 
 
 async def test_a_retry_after_a_failed_first_attempt_still_trims_the_parent_and_shares_correctly(

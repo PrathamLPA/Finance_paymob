@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courses and payments</title>
+<script src="https://api.bitrix24.com/api/v1/"></script>
+<style>
+  :root { --ink: #1f2933; --muted: #6b7785; --line: #e3e8ee; --bg: #f5f7f9; --card: #fff;
+          --ok: #15803d; --warn: #b45309; --bad: #b42318; --bad-bg: #fdecea; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 "Helvetica Neue", Arial, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 18px 16px 24px; }
+  h1 { font-size: 19px; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: var(--muted); margin: 0 0 14px; }
+  .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .tile, .box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .tile { padding: 12px 16px; }
+  .tile span { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .tile b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .tile.got b { color: var(--ok); }
+  .tile.left b { color: var(--warn); }
+  .section-title { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em;
+                   text-transform: uppercase; margin: 18px 0 8px; }
+  .box { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 16px; text-align: left; border-top: 1px solid var(--line); }
+  thead th { border-top: 0; font-size: 12px; color: var(--muted); }
+  .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tfoot td { font-weight: 700; }
+  .empty { padding: 24px; text-align: center; color: var(--muted); }
+  .bad { background: var(--bad-bg); color: var(--bad); border-radius: 10px; padding: 10px 14px; }
+  button { height: 32px; border-radius: 8px; border: 1px solid #cfd7df; background: #fff;
+           padding: 0 12px; font-weight: 600; cursor: pointer; float: right; }
+  @media (max-width: 640px) { .totals { grid-template-columns: 1fr; } th, td { padding: 8px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <button type="button" id="reload">Refresh</button>
+  <h1>Courses and payments</h1>
+  <p class="sub" id="sub">Loading...</p>
+  <div id="body"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var dealId = 0;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fit() { try { BX24.fitWindow(); } catch (e) {} }
+  function money(v) {
+    return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function token(fresh) {
+    return new Promise(function (resolve) {
+      var a = !fresh && BX24.getAuth();
+      if (a && a.access_token) return resolve(a.access_token);
+      BX24.refreshAuth(function (r) { resolve(r && r.access_token ? r.access_token : ''); });
+    });
+  }
+  function api(retried) {
+    return token(retried).then(function (t) {
+      return fetch('/b24/api/deal/' + dealId + '/order', { headers: { 'X-B24-Auth': t } });
+    }).then(function (res) {
+      if (res.status === 401 && !retried) return api(true);
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data.detail || 'Something went wrong, try again');
+        return data;
+      });
+    });
+  }
+  function table(head, rows, foot) {
+    var cell = function (tag, value, i) {
+      return '<' + tag + (i ? ' class="n"' : '') + '>' + esc(value) + '</' + tag + '>';
+    };
+    var line = function (tag, values) {
+      return '<tr>' + values.map(function (v, i) { return cell(tag, v, i); }).join('') + '</tr>';
+    };
+    return '<div class="box"><table><thead>' + line('th', head) + '</thead><tbody>' +
+      rows.map(function (r) { return line('td', r); }).join('') + '</tbody>' +
+      (foot ? '<tfoot>' + line('td', foot) + '</tfoot>' : '') + '</table></div>';
+  }
+  function render(d) {
+    if (!d.found) {
+      $('sub').textContent = '';
+      $('body').innerHTML = '<div class="box empty">No order from the payment app is recorded for this card.</div>';
+      fit();
+      return;
+    }
+    var cur = d.currency;
+    $('sub').textContent = (d.customer ? d.customer + ' · ' : '') + 'Lead ' + d.lead_id + ' · ' +
+      d.courses.length + ' course' + (d.courses.length === 1 ? '' : 's') + ' · amounts in ' + cur;
+    var tile = function (cls, label, v) {
+      return '<div class="tile ' + cls + '"><span>' + label + '</span><b>' + esc(money(v)) + '</b></div>';
+    };
+    var html = '<div class="totals">' + tile('', 'Total', d.total) + tile('got', 'Collected', d.collected) +
+      tile('left', 'Remaining', d.remaining) + '</div>';
+    html += '<div class="section-title">Courses and money split</div>' + table(
+      ['Course', 'Amount', 'Collected', 'Remaining'],
+      d.courses.map(function (c) {
+        return [c.name, money(c.amount), money(c.collected), money(c.remaining)];
+      }),
+      ['Total', money(d.total), money(d.collected), money(d.remaining)]);
+    html += '<div class="section-title">Payments received</div>' + (d.payments.length ? table(
+      ['Date', 'Method', 'Amount'],
+      d.payments.map(function (p) { return [p.date, p.method, money(p.amount)]; })
+    ) : '<div class="box empty">Nothing collected yet.</div>');
+    if (d.installments.length) {
+      html += '<div class="section-title">Instalment plan</div>' + table(
+        ['Instalment', 'Due date', 'Amount'],
+        d.installments.map(function (i) { return [i.number, i.due, money(i.amount)]; }));
+    }
+    $('body').innerHTML = html;
+    fit();
+  }
+  function load() {
+    $('sub').textContent = 'Loading...';
+    api().then(render).catch(function (e) {
+      $('sub').textContent = '';
+      $('body').innerHTML = '<div class="bad">' + esc(e.message || 'Could not load the order.') + '</div>';
+      fit();
+    });
+  }
+
+  $('reload').addEventListener('click', load);
+  BX24.init(function () {
+    var info = BX24.placement.info() || {};
+    var opts = info.options || {};
+    if (typeof opts === 'string') { try { opts = JSON.parse(opts); } catch (e) { opts = {}; } }
+    dealId = parseInt(opts.ID || 0, 10);
+    if (!dealId) { $('sub').textContent = 'Open a deal and use its Courses & Payments tab.'; return; }
+    load();
+  });
+})();
+</script>
+</body>
+</html>

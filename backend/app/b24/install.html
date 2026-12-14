@@ -25,8 +25,8 @@
 <body>
 <div class="box">
   <h1>Admissions setup</h1>
-  <p id="intro">Adds the <b>Admissions</b> tab to every lead, listens for product saves on leads,
-     and turns on the popup for the people listed below.</p>
+  <p id="intro">Adds the <b>Admissions</b> tab to every lead and the <b>Courses &amp; Payments</b> tab to
+     every deal, listens for product saves on leads, and turns on the popup for the people listed below.</p>
   <label for="users">Popup for these Bitrix user IDs (pilot)</label>
   <input id="users" placeholder="e.g. 161836, 2241">
   <div class="hint">Leave empty to set the popup up for every active employee (one setting per person;
@@ -58,7 +58,7 @@
     });
   }
   var base = location.origin + '/b24/';
-  var tab = base + 'app', worker = base + 'worker', events = base + 'events';
+  var tab = base + 'app', worker = base + 'worker', events = base + 'events', order = base + 'order';
 
   function unbindWorker() {
     return call('placement.get', {}).then(function (r) {
@@ -127,6 +127,11 @@
         { PLACEMENT: 'PAGE_BACKGROUND_WORKER', HANDLER: worker + '?u=' + parseInt(id, 10),
           USER_ID: parseInt(id, 10), OPTIONS: workerOptions }, false]);
     });
+    // Last, so that a refusal here leaves the lead tab and the popup set up.
+    steps.push(['Remove the old deal tab', 'placement.unbind',
+      { PLACEMENT: 'CRM_DEAL_DETAIL_TAB', HANDLER: order }, false]);
+    steps.push(['Add the Courses & Payments tab on deals', 'placement.bind',
+      { PLACEMENT: 'CRM_DEAL_DETAIL_TAB', HANDLER: order, TITLE: 'Courses & Payments' }, true]);
     var failed = false;
     unbindWorker().then(function () {
       say('Removed the old popup frames', 'ok');

@@ -4,7 +4,8 @@ Pages (Bitrix opens them in a frame and POSTs its own fields to them):
   /b24/app      the Admissions tab on a lead and the popup (same page)
   /b24/worker   the hidden frame Bitrix loads on every page for pilot users; it keeps
                 one stream per browser open to us and opens the popup when told to
-  /b24/install  an administrator binds the tab, the hidden frame and the lead events
+  /b24/order    the Courses & Payments tab on a deal (read only)
+  /b24/install  an administrator binds the tabs, the hidden frame and the lead events
 
 Identity: a page sends its Bitrix user token (X-B24-Auth). We check it against OUR
 portal only (app.info must name this app, user.current names the person); the domain
@@ -34,6 +35,7 @@ from app.config import get_settings
 from app.db.session import get_db
 from app.services import admission_push, bought_courses
 from app.services.admission_service import AdmissionService
+from app.services.order_summary import order_summary
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/b24", tags=["bitrix-app"])
@@ -64,7 +66,7 @@ def _page(name: str) -> HTMLResponse:
 
 
 # ── who is asking ─────────────────────────────────────────────────────────────
-async def _ask_portal(method: str, token: str) -> Any:
+async def _ask_portal(method: str, token: str, params: dict[str, Any] | None = None) -> Any:
     from app.integrations.http_pool import shared_client
 
     host = portal_host()
@@ -72,7 +74,7 @@ async def _ask_portal(method: str, token: str) -> Any:
         raise HTTPException(status_code=503, detail="Bitrix is not configured")
     try:
         response = await shared_client().post(
-            f"https://{host}/rest/{method}", json={"auth": token}, timeout=10.0
+            f"https://{host}/rest/{method}", json={**(params or {}), "auth": token}, timeout=10.0
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Admissions: Bitrix unreachable for %s (%s)", method, type(exc).__name__)
@@ -138,6 +140,11 @@ async def b24_user(request: Request) -> dict[str, Any]:
 @router.api_route("/app", methods=["GET", "POST"], include_in_schema=False)
 async def app_page() -> HTMLResponse:
     return _page("admissions.html")
+
+
+@router.api_route("/order", methods=["GET", "POST"], include_in_schema=False)
+async def order_page() -> HTMLResponse:
+    return _page("order.html")
 
 
 @router.api_route("/worker", methods=["GET", "POST"], include_in_schema=False)
@@ -246,6 +253,28 @@ async def search_courses(
         logger.exception("Admissions: catalog search failed")
         raise HTTPException(status_code=503, detail="Could not search the catalog") from exc
     return {"products": [{**c, "family_id": c["product_id"]} for c in found]}
+
+
+@router.get("/api/deal/{deal_id}/order")
+async def deal_order(
+    deal_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict[str, Any] = Depends(b24_user),
+) -> dict[str, Any]:
+    """The courses and money of the order behind a deal card."""
+    service = AdmissionService(db)
+    token = (request.headers.get("x-b24-auth") or "").strip()
+    # Money is shown only to someone Bitrix lets open this card.
+    if not (service.settings.use_mock_integrations and token.startswith("test-")):
+        deal = await _ask_portal("crm.deal.get", token, {"id": deal_id})
+        if not isinstance(deal, dict) or not deal.get("ID"):
+            raise HTTPException(status_code=403, detail="You cannot open this card")
+    try:
+        return await order_summary(db, service.settings, service.bitrix, deal_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Order tab: could not read deal %s", deal_id)
+        raise HTTPException(status_code=503, detail="Could not load the order") from exc
 
 
 async def _held_popups(user_id: int) -> list[str]:

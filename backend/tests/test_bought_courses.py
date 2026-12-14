@@ -331,3 +331,22 @@ async def test_the_real_client_reads_the_catalog_answers(monkeypatch):
     ]
     assert await client.get_catalog_course(12686) == {
         "product_id": 12688, "name": "AI Courses", "family_id": 12686}
+
+
+async def test_new_leads_keep_their_amount_and_the_lost_lead_closes_even_if_a_trigger_fails(
+    db_session, bought_ready, monkeypatch
+):
+    bitrix = _lead(915)
+    await _buy(db_session, 915, (CHRM, 2000), (AI, 1000))
+
+    async def no_trigger(lead_id):
+        return False
+
+    monkeypatch.setattr(bitrix, "trigger_invoice_sent", no_trigger)
+    with pytest.raises(RuntimeError):
+        await CrossSellSplit(db_session).split(_workflow(db_session, 915, 3000, 3000), fire_trigger=True)
+
+    assert bitrix._mock_leads[915]["STATUS_ID"] == "JUNK"
+    children = [bitrix._mock_leads[c.child_lead_id] for c in _children(db_session, 915)]
+    assert [c["IS_MANUAL_OPPORTUNITY"] for c in children] == ["Y", "Y"]
+    assert [c["STATUS_ID"] != "JUNK" for c in children] == [True, True]

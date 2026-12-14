@@ -41,6 +41,11 @@ Off by default. When on:
 - One lead per order gets **Source Cross Sell = Yes** (`UF_CRM_1796726707306`).
 - Sales, Ops and Finance cards show the bought courses.
 - Leads already paid keep working from their Products, as before.
+- Deal cards get a **Courses & Payments** tab: each course with its share, what is collected and
+  what is left, the payments and the instalment plan. Press **Install / update** in the app once
+  to add it. It only reads, and only for people who can open the card.
+- Optional: `BITRIX_LEAD_LOST_TRIGGER_CODE` = the code of the "Track inbound webhook" trigger on
+  the Deal Lost stage. Without it the app sets the stage itself.
 
 Needed before switching it on:
 

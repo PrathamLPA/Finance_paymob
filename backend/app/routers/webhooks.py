@@ -48,7 +48,7 @@ async def _drop_copied_split_key(
 async def _explain_cross_sell_skip(
     bitrix: Any, lead_id: int, split_key: str, *, at_payment_stage: bool
 ) -> None:
-    """Say on the lead why moving it to the payment stage made no link."""
+    """Say on a lead the app has no split record for why it got no link."""
     if not at_payment_stage:
         _explained_cross_sell.discard(lead_id)
         return
@@ -683,10 +683,12 @@ async def bitrix24_webhook(
             # A lead made by the cross-sell split is already paid for: it must never get
             # a payment link, whichever stage it lands in.
             logger.info("SKIP payment link | lead_id=%s reason=cross_sell_lead", lead_id)
-            await _explain_cross_sell_skip(
-                orchestrator.bitrix, lead_id, split_key,
-                at_payment_stage=stage_id == settings.bitrix_lead_payment_stage_id,
-            )
+            # The split's own leads are expected here: nothing to tell anyone.
+            if db.scalar(select(LeadSplit.id).where(LeadSplit.split_key == split_key)) is None:
+                await _explain_cross_sell_skip(
+                    orchestrator.bitrix, lead_id, split_key,
+                    at_payment_stage=stage_id == settings.bitrix_lead_payment_stage_id,
+                )
             return {"status": "ignored", "reason": "cross_sell_lead", "lead_id": lead_id}
         if stage_id != settings.bitrix_lead_payment_stage_id:
             # Bitrix fires on every lead edit; only the payment stage is interesting.

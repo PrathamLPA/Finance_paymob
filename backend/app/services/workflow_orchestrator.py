@@ -2678,13 +2678,11 @@ class WorkflowOrchestrator:
         ):
             logger.info("Invoice-sent stage trigger already ran | lead=%s", workflow.bitrix_lead_id)
         elif first_payment and invoice_synced and not skip_deals and not dev_simulate and not_bought:
-            try:
-                await self.bitrix.update_lead_fields(lead_id, {"STATUS_ID": "JUNK"})
+            if await bought_courses.close_as_lost(self.bitrix, lead_id):
                 cp.mark("trigger")
                 logger.info("Enquiry lead closed as Deal Lost | lead=%s", lead_id)
-            except Exception:
+            else:
                 self._problem("The enquiry lead was not moved to Deal Lost")
-                logger.exception("Enquiry lead not moved to Deal Lost | lead=%s", lead_id)
         elif first_payment and invoice_synced and not skip_deals and not dev_simulate:
             logger.info(
                 "Firing invoice-sent stage trigger | lead=%s", workflow.bitrix_lead_id

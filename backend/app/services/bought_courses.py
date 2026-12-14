@@ -172,3 +172,19 @@ def main_lead(db: Session, lead_id: int) -> int:
         select(LeadSplit).where(LeadSplit.parent_lead_id == int(lead_id)).order_by(LeadSplit.id)
     ).first()
     return int(first.child_lead_id) if first and first.child_lead_id else int(lead_id)
+
+
+async def close_as_lost(bitrix: Any, lead_id: int) -> bool:
+    """Move the enquiry lead to Deal Lost: by its Bitrix trigger when one is set, and by
+    setting the stage when there is none or it did not move the lead."""
+    try:
+        await bitrix.trigger_lead_lost(int(lead_id))
+    except Exception:
+        logger.warning("Deal Lost trigger failed | lead=%s", lead_id, exc_info=True)
+    try:
+        if str((await bitrix.get_lead(int(lead_id))).get("STATUS_ID") or "") != "JUNK":
+            await bitrix.update_lead_fields(int(lead_id), {"STATUS_ID": "JUNK"})
+    except Exception:
+        logger.exception("Enquiry lead not moved to Deal Lost | lead=%s", lead_id)
+        return False
+    return True

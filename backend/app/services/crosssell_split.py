@@ -282,6 +282,8 @@ class CrossSellSplit:
                         "CURRENCY_ID": currency,
                         key_field: item.split_key,
                     })
+                    if bought:
+                        fields["IS_MANUAL_OPPORTUNITY"] = "Y"
                     try:
                         item.child_lead_id = await self.bitrix.add_lead(fields)
                     except Exception as exc:
@@ -314,7 +316,14 @@ class CrossSellSplit:
 
         if bought:
             # The lead's Products stay: they are what the customer enquired about.
-            await self._note_split(lead_id, made, kept and _bundle_display_name(kept["products"]))
+            closed = False
+            if not_bought:
+                # Here, not after the triggers: one of them failing must not leave the
+                # enquiry lead open.
+                closed = await bought_courses.close_as_lost(self.bitrix, lead_id)
+            await self._note_split(
+                lead_id, made, kept and _bundle_display_name(kept["products"]), closed=closed
+            )
             if source_field and not not_bought:
                 await self.bitrix.update_lead_fields(lead_id, {source_field: yes})
         # The parent keeps its first course only.
@@ -374,7 +383,7 @@ class CrossSellSplit:
         self.db.commit()
 
     async def _note_split(
-        self, lead_id: int, made: list[dict[str, Any]], kept: str | None
+        self, lead_id: int, made: list[dict[str, Any]], kept: str | None, *, closed: bool
     ) -> None:
         """Say once, on the enquiry lead, where each bought course went."""
         key = f"split_note:{lead_id}"
@@ -385,8 +394,9 @@ class CrossSellSplit:
             f"Split by course after payment. This lead keeps {kept}; the other bought "
             f"courses are now cross-sell leads: {links}."
             if kept else
-            "The course enquired about was not bought. This lead is closed as Deal Lost; "
-            f"the bought courses are on these leads: {links}."
+            "The course enquired about was not bought. "
+            + ("This lead is closed as Deal Lost" if closed else "Move this lead to Deal Lost by hand")
+            + f"; the bought courses are on these leads: {links}."
         )
         await self.bitrix.add_timeline_comment(entity_type="lead", entity_id=lead_id, comment=text)
         self.db.add(AppSetting(key=key, value="1"))

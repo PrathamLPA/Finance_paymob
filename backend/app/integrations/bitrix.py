@@ -1415,6 +1415,7 @@ class MockBitrixClient:
         self._mock_mail_sent: list[dict[str, Any]] = []
         self._mock_notifications: list[dict[str, Any]] = []
         self._mock_invoice_sent_triggers: list[int] = []
+        self._mock_lead_lost_triggers: list[int] = []
         self._next_estimate_id = self.MOCK_ESTIMATE_BASE
         self._next_b2c_deal_id = self.MOCK_B2C_DEAL_BASE
         self.seed_user(101, email="agent@test.com", name="Sales Agent")
@@ -1576,6 +1577,13 @@ class MockBitrixClient:
             "CURRENCY_ID": self.settings.default_currency,
             "STATUS_ID": self.settings.bitrix_lead_payment_stage_id,
         }
+
+    async def trigger_lead_lost(self, lead_id: int) -> bool:
+        if not self.settings.bitrix_lead_lost_trigger_code:
+            return False
+        self._mock_lead_lost_triggers.append(lead_id)
+        self._mock_leads.setdefault(lead_id, {"ID": lead_id})["STATUS_ID"] = "JUNK"
+        return True
 
     async def trigger_invoice_sent(self, lead_id: int) -> bool:
         if not self.settings.bitrix_invoice_sent_trigger_url:
@@ -2552,6 +2560,20 @@ class RealBitrixClient:
 
     async def get_lead(self, lead_id: int) -> dict[str, Any]:
         return await self._call("crm.lead.get", {"id": lead_id})
+
+    async def trigger_lead_lost(self, lead_id: int) -> bool:
+        """Run the Deal Lost stage's "Track inbound webhook" trigger. False when not set."""
+        from urllib.parse import parse_qs, urlparse
+
+        code = (self.settings.bitrix_lead_lost_trigger_code or "").strip()
+        if "code=" in code:
+            code = (parse_qs(urlparse(code).query).get("code") or [""])[0].strip()
+        if not code:
+            return False
+        response = await self._call(
+            "crm.automation.trigger", {"target": f"LEAD_{lead_id}", "code": code}
+        )
+        return self._scalar(response) is True
 
     async def trigger_invoice_sent(self, lead_id: int) -> bool:
         """Invoke Bitrix Track inbound webhook after first invoice delivery."""
