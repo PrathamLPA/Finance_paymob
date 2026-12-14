@@ -29,7 +29,7 @@ Off by default. When on:
 - The lead's **Products** are what the customer enquired about. The app does not change them.
 - The form holds what they **bought**: "+ Add course" searches the active catalog, and each
   course gets an amount (tax included) with VAT 5% or No tax. Their sum is written to the
-  lead's Total Amount, and the instalments must add up to it.
+  lead's Total Amount and Amount (on every change), and the instalments must add up to it.
 - Courses and amounts can change until the first payment. Details can be edited at any stage;
   later edits are copied to that course's lead, Sales card and Ops card (not to Finance).
 - The popup at Generate Payment Link also opens when no course is added, and the link waits.

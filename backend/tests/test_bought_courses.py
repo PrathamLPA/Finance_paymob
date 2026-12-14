@@ -119,6 +119,9 @@ async def test_the_form_records_what_was_bought_and_leaves_the_products(db_sessi
     # A course with variations goes on rows as its offer, matched on the course itself.
     assert (view["courses"][1]["product_id"], view["courses"][1]["family_id"]) == (AI_OFFER, AI)
     assert bitrix._mock_leads[901][TOTAL] == "4050.00|AED"
+    lead = bitrix._mock_leads[901]
+    assert (lead["OPPORTUNITY"], lead["CURRENCY_ID"], lead["IS_MANUAL_OPPORTUNITY"]) == (
+        "4050.00", "AED", "Y")
     assert _products(bitrix, "L", 901) == ["CHRP Course"]
     assert view["errors"] == {}
 
@@ -127,6 +130,7 @@ async def test_the_form_records_what_was_bought_and_leaves_the_products(db_sessi
         901, _items((CHRP, 3200)), user_id=7, user_name="Agent")
     assert [c["price"] for c in view["courses"]] == ["3200.00"]
     assert bitrix._mock_leads[901][TOTAL] == "3200.00|AED"
+    assert bitrix._mock_leads[901]["OPPORTUNITY"] == "3200.00"  # follows every change
 
 
 async def test_a_course_without_an_amount_is_marked(db_session, bought_ready):

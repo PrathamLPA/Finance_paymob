@@ -413,7 +413,8 @@ class AdmissionService:
 
     async def _write_order_total(self, lead_id: int) -> None:
         """The bought amounts add up to the lead's Total Amount, which the instalments
-        and the payment link are checked against. The Products are not touched."""
+        and the payment link are checked against, and to its Amount. The Products are
+        not touched: the Amount is marked manual so Bitrix does not recalculate it."""
         amount = bought_courses.total(self.db, lead_id)
         workflow = self.db.scalar(
             select(CustomerWorkflow).where(CustomerWorkflow.bitrix_lead_id == int(lead_id))
@@ -422,9 +423,13 @@ class AdmissionService:
         if workflow is not None and Decimal(workflow.amount_paid or 0) <= 0:
             workflow.total_amount = amount
             self.db.commit()
+        fields: dict[str, Any] = {
+            "OPPORTUNITY": str(amount), "CURRENCY_ID": currency, "IS_MANUAL_OPPORTUNITY": "Y",
+        }
         code = (self.settings.bitrix_field_lead_total_amount or "").strip()
         if code:
-            await self.bitrix.update_lead_fields(int(lead_id), {code: f"{amount}|{currency}"})
+            fields[code] = f"{amount}|{currency}"
+        await self.bitrix.update_lead_fields(int(lead_id), fields)
 
     # ── writing ───────────────────────────────────────────────────────────────
     async def save(
