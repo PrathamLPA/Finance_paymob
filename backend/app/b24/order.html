@@ -108,15 +108,15 @@
         return [c.name, money(c.amount), money(c.collected), money(c.remaining)];
       }),
       ['Total', money(d.total), money(d.collected), money(d.remaining)]);
-    html += '<div class="section-title">Payments received</div>' + (d.payments.length ? table(
-      ['Date', 'Method', 'Amount'],
-      d.payments.map(function (p) { return [p.date, p.method, money(p.amount)]; })
-    ) : '<div class="box empty">Nothing collected yet.</div>');
     if (d.installments.length) {
       html += '<div class="section-title">Instalment plan</div>' + table(
         ['Instalment', 'Due date', 'Amount'],
         d.installments.map(function (i) { return [i.number, i.due, money(i.amount)]; }));
     }
+    html += '<div class="section-title">Payments received</div>' + (d.payments.length ? table(
+      ['Date', 'Method', 'Amount'],
+      d.payments.map(function (p) { return [p.date, p.method, money(p.amount)]; })
+    ) : '<div class="box empty">Nothing collected yet.</div>');
     $('body').innerHTML = html;
     fit();
   }

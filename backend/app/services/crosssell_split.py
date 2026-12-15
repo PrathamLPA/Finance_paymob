@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.integrations.bitrix import CATALOG_PRODUCT_KIND_KEY, _product_row_id
 from app.integrations.factory import get_bitrix_client
 from app.models.app_setting import AppSetting
 from app.models.customer_workflow import CustomerWorkflow
@@ -251,6 +252,7 @@ class CrossSellSplit:
             ).all()
         }
 
+        hawkeye_field = (self.settings.bitrix_field_lead_hawkeye or "").strip()
         source_field = (self.settings.bitrix_field_lead_source_crosssell or "").strip()
         yes = self.settings.bitrix_lead_source_crosssell_yes_enum
         no = self.settings.bitrix_lead_source_crosssell_no_enum
@@ -269,6 +271,10 @@ class CrossSellSplit:
                         fields.update(af.to_bitrix_fields(
                             record.values, entity="lead", enum_ids=lead_enums, currency=currency
                         ))
+                    if hawkeye_field:
+                        hawkeye = await self._hawkeye(item)
+                        if hawkeye:
+                            fields[hawkeye_field] = hawkeye
                     if source_id:
                         fields["SOURCE_ID"] = source_id
                     if bought and source_field:
@@ -534,6 +540,27 @@ class CrossSellSplit:
         lead = lead or await self.bitrix.get_lead(int(workflow.bitrix_lead_id))
         _, missing = await self.identity(workflow, lead)
         return missing
+
+    async def _hawkeye(self, item: Any) -> str | None:
+        """Hawkeye / Non Hawkeye of the new lead's own course, from the catalog. The parent's
+        value belongs to the parent's course, so it must not be copied. None when the catalog
+        does not say: the copied value then stays."""
+        rows = sorted(
+            (r for r in item.rows if isinstance(r, dict)),
+            key=lambda r: r.get(CATALOG_PRODUCT_KIND_KEY) != "course",
+        )
+        for row in rows:
+            product_id = _product_row_id(row)
+            if product_id is None:
+                continue
+            try:
+                label = await self.bitrix.get_course_hawkeye(product_id)
+            except Exception:
+                logger.warning("Cross-sell: Hawkeye not read | product=%s", product_id, exc_info=True)
+                continue
+            if label:
+                return label
+        return None
 
     def _copyable(self, parent: dict[str, Any], meta: dict[str, dict[str, Any]]) -> dict[str, Any]:
         """Every field of the parent that a new lead can take (files are added separately)."""

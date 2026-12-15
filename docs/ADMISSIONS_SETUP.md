@@ -38,6 +38,9 @@ Off by default. When on:
   - Enquired course not bought: every bought course gets a new lead, and the enquiry lead is
     moved to Deal Lost with a note. Its amounts are not split.
   - A lead with no Products keeps the first bought course.
+- Each new lead's **Hawkeye** field (`UF_CRM_HAWKEYE`) shows its own course: "Hawkeye" or
+  "Non Hawkeye", read from the course's Hawkeye property in the catalog. The parent's value is
+  not copied. If the catalog has no value for the course, the copied one stays.
 - One lead per order gets **Source Cross Sell = Yes** (`UF_CRM_1796726707306`).
 - Sales, Ops and Finance cards show the bought courses.
 - Leads already paid keep working from their Products, as before.

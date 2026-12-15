@@ -467,3 +467,42 @@ async def test_a_company_refusal_tells_the_agent_which_field_to_fill(db_session,
         714, "Accounting", [], RuntimeError('{"error_description": "The field \\"Company name\\" is required"}')
     )
     assert "Company Name field" in posted[0]
+
+
+async def test_a_new_lead_takes_the_hawkeye_value_of_its_own_course(db_session, split_ready):
+    bitrix = _lead(760)
+    bitrix._mock_leads[760]["UF_CRM_HAWKEYE"] = "Hawkeye"   # the parent's course (ACCA)
+    bitrix.seed_catalog_product(1420, name="ACCA", price=6000, hawkeye_enum=504)
+    bitrix.seed_catalog_product(1500, name="CMA", price=3500, hawkeye_enum=504)
+    bitrix.seed_catalog_product(1600, name="Excel", price=500, hawkeye_enum=506)
+
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 760), fire_trigger=False)
+
+    children = {l["course"]: bitrix._mock_leads[l["lead_id"]] for l in result["leads"]}
+    assert children["CMA"]["UF_CRM_HAWKEYE"] == "Hawkeye"
+    assert children["Excel"]["UF_CRM_HAWKEYE"] == "Non Hawkeye"   # not the parent's value
+
+
+async def test_a_course_the_catalog_does_not_describe_keeps_the_copied_value(db_session, split_ready):
+    bitrix = _lead(761)
+    bitrix._mock_leads[761]["UF_CRM_HAWKEYE"] = "Hawkeye"
+    bitrix.seed_catalog_product(1500, name="CMA", price=3500)       # no Hawkeye set
+    bitrix.seed_catalog_product(1600, name="Excel", price=500, hawkeye_enum=506)
+
+    result = await CrossSellSplit(db_session).split(_workflow(db_session, 761), fire_trigger=False)
+
+    children = {l["course"]: bitrix._mock_leads[l["lead_id"]] for l in result["leads"]}
+    assert children["CMA"]["UF_CRM_HAWKEYE"] == "Hawkeye"
+    assert children["Excel"]["UF_CRM_HAWKEYE"] == "Non Hawkeye"
+
+
+def test_the_catalog_value_is_read_from_any_shape_bitrix_returns():
+    from app.integrations.bitrix import hawkeye_label
+
+    settings = get_settings()
+    assert hawkeye_label(settings, {"value": "504", "valueId": "7"}) == "Hawkeye"
+    assert hawkeye_label(settings, {"valueEnumId": "506", "value": "x"}) == "Non Hawkeye"
+    assert hawkeye_label(settings, "506") == "Non Hawkeye"
+    assert hawkeye_label(settings, "hawkeye") == "Hawkeye"
+    assert hawkeye_label(settings, "999") is None and hawkeye_label(settings, None) is None
+

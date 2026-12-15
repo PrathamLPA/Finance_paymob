@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # Used to group Sales products onto one B2C Ops card (replaces name-suffix logic).
     bitrix_product_property_type: str = "PROPERTY_400"
     bitrix_product_property_associated_course: str = "PROPERTY_414"
+    # Catalog list "Hawkeye" (504 = Hawkeye, 506 = Non Hawkeye) and the lead text field that
+    # shows it. A new cross-sell lead takes the value of its own course.
+    bitrix_product_property_hawkeye: str = "PROPERTY_420"
+    bitrix_product_hawkeye_labels: str = "504:Hawkeye,506:Non Hawkeye"
+    bitrix_field_lead_hawkeye: str = "UF_CRM_HAWKEYE"
     bitrix_product_type_course_enum: str = "494"
     bitrix_product_type_lab_enum: str = "496"
     bitrix_product_type_study_material_enum: str = "498"

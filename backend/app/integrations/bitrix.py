@@ -433,6 +433,23 @@ def parse_product_type_enum_id(raw: Any) -> str | None:
     return str(raw).strip() or None
 
 
+def hawkeye_label(settings: Settings, raw: Any) -> str | None:
+    """Hawkeye / Non Hawkeye from the catalog list value (its enum id, or already the text)."""
+    labels: dict[str, str] = {}
+    for pair in str(settings.bitrix_product_hawkeye_labels or "").split(","):
+        key, _, text = pair.partition(":")
+        if key.strip() and text.strip():
+            labels[key.strip()] = text.strip()
+    if isinstance(raw, dict):
+        raw = raw.get("valueEnumId") or raw.get("value") or raw.get("VALUE") or raw.get("id")
+    value = parse_product_type_enum_id(raw)
+    if value is None:
+        return None
+    if value in labels:
+        return labels[value]
+    return next((text for text in labels.values() if text.lower() == value.lower()), None)
+
+
 def parse_associated_product_ids(raw: Any) -> list[int]:
     """Extract Associated course product ids from PROPERTY_414 (element / multi)."""
     if raw in (None, "", [], {}):
@@ -1461,6 +1478,7 @@ class MockBitrixClient:
         product_type_enum: str | int | None = None,
         associated_course_ids: list[int] | None = None,
         parent_id: int | None = None,
+        hawkeye_enum: str | int | None = None,
     ) -> None:
         self._mock_catalog_prices[product_id] = Decimal(str(price))
         setattr(self, f"_catalog_name_{product_id}", name)
@@ -1479,6 +1497,10 @@ class MockBitrixClient:
             entry[assoc_code] = list(associated_course_ids)
         if parent_id:
             entry["PARENT_ID"] = int(parent_id)
+        if hawkeye_enum not in (None, ""):
+            entry[(self.settings.bitrix_product_property_hawkeye or "").strip()] = {
+                "value": str(hawkeye_enum)
+            }
         catalog[int(product_id)] = entry
 
     async def search_catalog_courses(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -1490,6 +1512,11 @@ class MockBitrixClient:
             if not entry.get("PARENT_ID") and wanted in str(entry["NAME"]).lower()
         ]
         return sorted(found, key=lambda c: c["name"])[:limit]
+
+    async def get_course_hawkeye(self, product_id: int) -> str | None:
+        entry = (getattr(self, "_mock_product_catalog", {}) or {}).get(int(product_id)) or {}
+        code = (self.settings.bitrix_product_property_hawkeye or "").strip()
+        return hawkeye_label(self.settings, entry.get(code)) if code else None
 
     async def get_catalog_course(self, product_id: int) -> dict[str, Any] | None:
         catalog = getattr(self, "_mock_product_catalog", {}) or {}
@@ -4081,6 +4108,16 @@ class RealBitrixClient:
                  "price": price}
             )
         return found[:limit]
+
+    async def get_course_hawkeye(self, product_id: int) -> str | None:
+        """Hawkeye / Non Hawkeye of a catalog course (an offer reads it from its course)."""
+        code = (self.settings.bitrix_product_property_hawkeye or "").strip()
+        if not code:
+            return None
+        record = await self._load_product_catalog_record(
+            int(product_id), type_code=code, assoc_code=code
+        )
+        return hawkeye_label(self.settings, catalog_property(record, code))
 
     async def get_catalog_course(self, product_id: int) -> dict[str, Any] | None:
         """The product as it goes on a product row, and the course it belongs to.
