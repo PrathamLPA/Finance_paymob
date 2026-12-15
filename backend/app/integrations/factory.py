@@ -66,7 +66,7 @@ def get_zoho_client(settings: Settings | None = None):
 def get_email_client(settings: Settings | None = None):
     global _mock_email_singleton
     settings = settings or get_settings()
-    if settings.use_mock_integrations or not settings.sendgrid_api_key:
+    if settings.use_mock_integrations or not settings.real_email_configured:
         if _mock_email_singleton is None:
             _mock_email_singleton = MockEmailClient(settings)
         return _mock_email_singleton

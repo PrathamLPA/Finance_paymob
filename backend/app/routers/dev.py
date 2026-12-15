@@ -418,6 +418,115 @@ def _drive_page(title: str, body: str) -> str:
     )
 
 
+def _gmail_client():
+    from app.integrations.gmail import GmailClient
+
+    return GmailClient(get_settings())
+
+
+@router.get("/gmail/status")
+async def gmail_status() -> dict[str, Any]:
+    """Whether Gmail can send, and which mailbox it sends as."""
+    from app.integrations.gmail import GmailError
+
+    settings = get_settings()
+    client = _gmail_client()
+    result: dict[str, Any] = {
+        "email_provider": (settings.email_provider or "sendgrid"),
+        "configured": client.configured,
+        "has_client_id": bool(settings.gmail_oauth_client_id),
+        "has_client_secret": bool(settings.gmail_oauth_client_secret),
+        "has_refresh_token": bool(settings.gmail_oauth_refresh_token),
+        "shares_drive_token": not (settings.gmail_refresh_token or "").strip(),
+        "sender_shown": settings.sendgrid_from_email,
+        "redirect_uri": "",
+        "account_email": "",
+    }
+    try:
+        result["redirect_uri"] = client.redirect_uri()
+    except GmailError as exc:
+        result["redirect_error"] = str(exc)
+    if not client.configured:
+        result["message"] = (
+            "Set the Google client ID and secret, redeploy, open /api/dev/gmail/connect, "
+            "then set GMAIL_REFRESH_TOKEN."
+        )
+        return result
+    try:
+        result["account_email"] = client.account_email()
+        result["ok"] = True
+        if result["account_email"].lower() != str(settings.sendgrid_from_email or "").lower():
+            result["note"] = (
+                "SENDGRID_FROM_EMAIL differs from the mailbox. Gmail only keeps that address "
+                "if it is a verified Send-as alias of the mailbox; otherwise it sends as the mailbox."
+            )
+    except GmailError as exc:
+        result["ok"] = False
+        result["message"] = str(exc)
+    return result
+
+
+@router.get("/gmail/connect")
+async def gmail_connect() -> RedirectResponse:
+    """Send the browser to Google so the sending mailbox can approve "send email"."""
+    from app.integrations.gmail import GmailError
+
+    try:
+        url = _gmail_client().build_authorization_url()
+    except GmailError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RedirectResponse(url)
+
+
+@router.get("/gmail/oauth-callback", response_class=HTMLResponse)
+async def gmail_oauth_callback(code: str | None = None, error: str | None = None) -> HTMLResponse:
+    """Google redirects here once. Shows the refresh token to paste into Railway."""
+    from app.integrations.gmail import GmailError
+
+    if error:
+        return HTMLResponse(_drive_page("Google sign-in was cancelled", html.escape(error)))
+    try:
+        tokens = _gmail_client().exchange_authorization_code(code or "")
+    except GmailError as exc:
+        return HTMLResponse(_drive_page("Google sign-in failed", html.escape(str(exc))), status_code=400)
+    token = html.escape(tokens["refresh_token"])
+    return HTMLResponse(
+        _drive_page(
+            "Gmail is connected",
+            (
+                "<p>Copy this value into Railway as <strong>GMAIL_REFRESH_TOKEN</strong>, "
+                "then set <strong>EMAIL_PROVIDER=gmail</strong> and redeploy the backend.</p>"
+                f"<textarea readonly rows=\"6\" cols=\"80\">{token}</textarea>"
+                "<p>After redeploy, open /api/dev/gmail/status. account_email should be the "
+                "mailbox you approved. Close this page after you copy the token. Do not share it.</p>"
+            ),
+        )
+    )
+
+
+class _GmailTest(BaseModel):
+    to: str = Field(min_length=3, max_length=254)
+
+
+@router.post("/gmail/send-test")
+async def gmail_send_test(payload: _GmailTest) -> dict[str, Any]:
+    """Send one plain test message to the given address with the configured provider."""
+    import asyncio
+
+    from app.integrations.factory import get_email_client
+
+    client = get_email_client(get_settings())
+    if not hasattr(client, "_send_mail") or not getattr(client, "_ready", lambda: False)():
+        raise HTTPException(status_code=400, detail="Email is not configured for real sending")
+    sent = await asyncio.to_thread(
+        client._send_mail,
+        to_email=payload.to.strip(),
+        subject="Finance Paymob test email",
+        body="This is a test message from the Finance Paymob backend.",
+    )
+    return {"sent": bool(sent), "provider": get_settings().email_provider or "sendgrid"}
+
+
 @router.get("/zoho/organizations")
 async def zoho_organizations() -> dict[str, Any]:
     """List Zoho Books organizations for the connected refresh token."""

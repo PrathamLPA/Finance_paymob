@@ -38,7 +38,7 @@ Finance Paymob is an internal payment-orchestration platform connecting:
   operational records.
 - Paymob for online card and supported buy-now-pay-later checkout.
 - Zoho Books for customer records, invoices, invoice PDFs, and payment ledger.
-- SendGrid for transactional email.
+- SendGrid, or Gmail (`EMAIL_PROVIDER=gmail`), for transactional email.
 - PostgreSQL, hosted through Supabase in production, for the authoritative
   workflow, session, acceptance, transaction, approval, and cash-desk records.
 - A customer payment website for identity confirmation, terms acceptance,

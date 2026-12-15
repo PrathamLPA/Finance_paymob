@@ -622,10 +622,10 @@ class PriceApprovalService:
                 approval.id,
             )
             return False
-        if not self.settings.use_mock_integrations and not self.settings.sendgrid_api_key:
+        if not self.settings.use_mock_integrations and not self.settings.real_email_configured:
             logger.error(
-                "SKIP SendGrid | lead_id=%s approval_id=%s to=%s "
-                "reason=SENDGRID_API_KEY_missing action=set_Railway_SENDGRID_API_KEY",
+                "SKIP email | lead_id=%s approval_id=%s to=%s "
+                "reason=email_not_configured action=set_SENDGRID_API_KEY_or_the_Gmail_variables",
                 approval.bitrix_lead_id,
                 approval.id,
                 approval.manager_email,

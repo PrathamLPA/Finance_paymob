@@ -500,6 +500,42 @@ class Settings(BaseSettings):
     sendgrid_api_key: str = ""
     sendgrid_from_email: str = "finance@example.com"
     sendgrid_from_name: str = "Finance Team"
+    # "sendgrid" (default) or "gmail". Gmail sends over HTTPS as the mailbox that signed in;
+    # the sender address and name above are still the ones shown (the address must be that
+    # mailbox or one of its "Send as" aliases).
+    email_provider: str = "sendgrid"
+    gmail_client_id: str = ""  # empty: the Google Drive client is used
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    gmail_redirect_uri: str = ""
+
+    @property
+    def gmail_oauth_client_id(self) -> str:
+        return (self.gmail_client_id or self.google_drive_client_id or "").strip()
+
+    @property
+    def gmail_oauth_client_secret(self) -> str:
+        return (self.gmail_client_secret or self.google_drive_client_secret or "").strip()
+
+    @property
+    def gmail_oauth_refresh_token(self) -> str:
+        # One Google sign-in can cover Drive and Gmail, so Drive's token is the fallback.
+        return (self.gmail_refresh_token or self.google_drive_refresh_token or "").strip()
+
+    @property
+    def email_is_gmail(self) -> bool:
+        return (self.email_provider or "").strip().lower() == "gmail"
+
+    @property
+    def real_email_configured(self) -> bool:
+        """The chosen provider has what it needs to send real mail."""
+        if self.email_is_gmail:
+            return bool(
+                self.gmail_oauth_client_id
+                and self.gmail_oauth_client_secret
+                and self.gmail_oauth_refresh_token
+            )
+        return bool(self.sendgrid_api_key)
 
     # Workflow
     terms_version: str = "1.0"

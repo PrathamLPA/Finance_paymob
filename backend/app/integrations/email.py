@@ -182,10 +182,42 @@ class MockEmailClient:
 
 
 class RealEmailClient(MockEmailClient):
-    """SendGrid email client."""
+    """Real email: SendGrid, or Gmail when EMAIL_PROVIDER=gmail."""
 
-    def _sendgrid_ready(self) -> bool:
-        return not self.settings.use_mock_integrations and bool(self.settings.sendgrid_api_key)
+    def _ready(self) -> bool:
+        return not self.settings.use_mock_integrations and self.settings.real_email_configured
+
+    def _send_via_gmail(
+        self, *, to_email: str, subject: str, body: str, attachment_path: str | None
+    ) -> bool:
+        from app.integrations.gmail import GmailClient
+        from app.services.email_log_service import record_email
+
+        try:
+            message_id = GmailClient(self.settings).send(
+                to_email=to_email,
+                subject=subject,
+                body=body,
+                from_email=self.settings.sendgrid_from_email,
+                from_name=self.settings.sendgrid_from_name,
+                attachment_path=attachment_path,
+            )
+        except Exception:
+            logger.exception("FAIL Gmail | to=%s subject=%s", to_email, subject)
+            record_email(
+                to_email=to_email, subject=subject, body=body, status="failed",
+                has_attachment=bool(attachment_path),
+            )
+            return False
+        record_email(
+            to_email=to_email, subject=subject, body=body, status="sent", provider_status=200,
+            message_id=message_id or None, has_attachment=bool(attachment_path),
+        )
+        logger.info(
+            "OK Gmail accepted | to=%s from=%s subject=%s message_id=%s",
+            to_email, self.settings.sendgrid_from_email, subject, message_id or "-",
+        )
+        return True
 
     def _build_attachment(self, path: str | None):
         if not path or not Path(path).exists():
@@ -213,7 +245,11 @@ class RealEmailClient(MockEmailClient):
         body: str,
         attachment_path: str | None = None,
     ) -> bool:
-        """Blocking SendGrid send — call via asyncio.to_thread from async code."""
+        """Blocking send (SendGrid or Gmail) — call via asyncio.to_thread from async code."""
+        if self.settings.email_is_gmail:
+            return self._send_via_gmail(
+                to_email=to_email, subject=subject, body=body, attachment_path=attachment_path
+            )
         try:
             from sendgrid import SendGridAPIClient
             from sendgrid.helpers.mail import Mail
@@ -310,7 +346,7 @@ class RealEmailClient(MockEmailClient):
         customer_name: str | None,
         payment_url: str,
     ) -> None:
-        if not self._sendgrid_ready():
+        if not self._ready():
             return super().send_payment_request(
                 to_email=to_email, customer_name=customer_name, payment_url=payment_url
             )
@@ -338,7 +374,7 @@ class RealEmailClient(MockEmailClient):
         currency: str,
         details_already_complete: bool = False,
     ) -> None:
-        if not self._sendgrid_ready():
+        if not self._ready():
             return super().send_cash_payment_notice(
                 to_email=to_email,
                 customer_name=customer_name,
@@ -395,7 +431,7 @@ class RealEmailClient(MockEmailClient):
         amount: str | None,
         currency: str,
     ) -> None:
-        if not self._sendgrid_ready():
+        if not self._ready():
             return super().send_installment_reminder(
                 to_email=to_email,
                 customer_name=customer_name,
@@ -435,13 +471,13 @@ class RealEmailClient(MockEmailClient):
         subject: str,
         body: str,
     ) -> bool:
-        if not self._sendgrid_ready():
+        if not self._ready():
             logger.error(
                 "SKIP SendGrid approval | to=%s reason=not_configured "
                 "mock_integrations=%s has_api_key=%s action=set_SENDGRID_API_KEY",
                 to_email,
                 self.settings.use_mock_integrations,
-                bool(self.settings.sendgrid_api_key),
+                self.settings.real_email_configured,
             )
             return False
         return self._send_mail(to_email=to_email, subject=subject, body=body)
@@ -454,7 +490,7 @@ class RealEmailClient(MockEmailClient):
         subject: str,
         body: str,
     ) -> bool:
-        if not self._sendgrid_ready():
+        if not self._ready():
             logger.error(
                 "SKIP SendGrid agent notice | to=%s reason=not_configured action=set_SENDGRID_API_KEY",
                 to_email,
@@ -470,7 +506,7 @@ class RealEmailClient(MockEmailClient):
         pdf_path: str,
         terms_version: str,
     ) -> None:
-        if not self._sendgrid_ready():
+        if not self._ready():
             return super().send_terms_acceptance(
                 to_email=to_email,
                 customer_name=customer_name,
@@ -505,7 +541,7 @@ class RealEmailClient(MockEmailClient):
         invoice_reference: InvoiceReference,
         document_path: str | None,
     ) -> None:
-        if not self._sendgrid_ready():
+        if not self._ready():
             return super().send_invoice(
                 to_email=to_email,
                 customer_name=customer_name,

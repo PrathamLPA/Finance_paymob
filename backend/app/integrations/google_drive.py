@@ -28,6 +28,7 @@ _FILES_URL = "https://www.googleapis.com/drive/v3/files"
 _ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
 # Files the app creates only. This scope does not need a Google security review.
 _SCOPE = "https://www.googleapis.com/auth/drive.file"
+_GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 _FOLDER_MIME = "application/vnd.google-apps.folder"
 ROOT_FOLDER_NAME = "fynx"
 OAUTH_CALLBACK_PATH = "/api/dev/google-drive/oauth-callback"
@@ -86,7 +87,9 @@ class GoogleDriveClient:
             "client_id": self._client_id(),
             "redirect_uri": self.redirect_uri(),
             "response_type": "code",
-            "scope": _SCOPE,
+            # With EMAIL_PROVIDER=gmail the same sign-in also approves "send email",
+            # so one refresh token serves both Drive and Gmail.
+            "scope": f"{_SCOPE} {_GMAIL_SEND_SCOPE}" if self.settings.email_is_gmail else _SCOPE,
             "access_type": "offline",
             "prompt": "consent",
             "include_granted_scopes": "true",
