@@ -99,6 +99,18 @@ def extension_for(content_type: str) -> str:
     return _EXTENSION_FOR_TYPE.get(content_type, ".bin")
 
 
+def detect_content_type(data: bytes) -> str | None:
+    """The real type of an uploaded file, read from its first bytes (not its name).
+
+    A JPEG that was saved with a ".png" name is still a JPEG, so it is accepted and
+    stored as one. Anything that is not a JPG, PNG, WEBP or PDF returns None.
+    """
+    for content_type in ("image/jpeg", "image/png", "image/webp", "application/pdf"):
+        if content_matches_type(content_type, data):
+            return content_type
+    return None
+
+
 def content_matches_type(content_type: str, data: bytes) -> bool:
     """True when the file's first bytes really are what the upload claims to be.
 

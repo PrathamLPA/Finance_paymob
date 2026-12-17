@@ -80,3 +80,19 @@ def test_read_proof_downloads_drive_file(monkeypatch):
     data = read_proof(_settings(), f"{DRIVE_PREFIX}file-123")
     assert data == b"from-drive"
     drive.download.assert_called_once_with("file-123")
+
+
+def test_the_real_file_type_is_read_from_the_bytes_not_the_name():
+    from app.services.proof_storage import detect_content_type
+
+    jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+    webp = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+    pdf = b"%PDF-1.4\n"
+    assert detect_content_type(jpeg) == "image/jpeg"  # even when the file was named .png
+    assert detect_content_type(png) == "image/png"
+    assert detect_content_type(webp) == "image/webp"
+    assert detect_content_type(pdf) == "application/pdf"
+    assert detect_content_type(b"<html><script>alert(1)</script></html>") is None
+    assert detect_content_type(b"MZ\x90\x00 a program") is None
+    assert detect_content_type(b"") is None

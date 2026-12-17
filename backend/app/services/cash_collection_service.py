@@ -107,15 +107,18 @@ class CashCollectionService:
             raise ValueError("Only JPG, PNG, WEBP, or PDF photos are allowed")
 
         from app.services.proof_storage import (
-            content_matches_type,
+            detect_content_type,
             delete_proof,
             extension_for,
             person_folder_name,
             store_proof,
         )
 
-        if not content_matches_type(ctype, data):
+        # Trust the file itself, not its name: a JPEG saved as ".png" is stored as a JPEG.
+        actual = detect_content_type(data)
+        if actual is None:
             raise ValueError("The file does not look like a real photo or PDF")
+        ctype = actual
         safe_name = f"{row.id}_{uuid.uuid4().hex[:12]}{extension_for(ctype)}"
 
         stored = store_proof(
