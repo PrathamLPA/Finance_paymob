@@ -97,8 +97,8 @@ function ManagerOverview() {
           {quickLinks.map((link) => {
             const Icon = link.icon;
             return (
-              <Button key={link.href} asChild variant="outline" className="h-auto justify-start py-4">
-                <Link href={link.href} className="flex flex-col items-start gap-2">
+              <Button key={link.href} asChild variant="outline" className="h-auto justify-start px-4 py-4 md:h-auto">
+                <Link href={link.href} className="flex w-full flex-col items-start gap-2">
                   <Icon className="h-5 w-5 text-teal-800" />
                   <span>{link.label}</span>
                 </Link>

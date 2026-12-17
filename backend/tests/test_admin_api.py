@@ -329,3 +329,43 @@ def test_approved_manager_request_shows_the_payment_link_and_who_got_it(client, 
     assert row["customer_email"] == "noor@example.com"
     assert row["customer_phone"] == "+971500000001"
     assert row["bitrix_posted_at"] is not None
+
+
+def test_admin_alone_is_enough_to_set_up_the_whole_team(client, db_session, monkeypatch):
+    """Only the admin variables are set. The admin adds a finance manager, who adds a cash desk user."""
+    from app.services.staff_auth import (
+        bootstrap_manager_if_needed,
+        sync_bootstrap_admin_credentials,
+    )
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "staff_bootstrap_manager_email", "")
+    monkeypatch.setattr(settings, "staff_bootstrap_manager_password", "")
+    monkeypatch.setattr(settings, "developer_admin_email", "boss@example.com")
+    monkeypatch.setattr(settings, "developer_admin_password", "a-strong-pass-1")
+
+    assert bootstrap_manager_if_needed(db_session, settings) is None  # no manager variables: nothing made
+    admin_user = sync_bootstrap_admin_credentials(db_session, settings)
+    assert admin_user is not None and admin_user.role == ROLE_ADMIN
+
+    admin = _login(client, "boss@example.com", "a-strong-pass-1")
+    made = client.post(
+        "/api/staff/admin/people", headers=admin,
+        json={"email": "fin@example.com", "name": "Fin", "password": "secret1", "role": "manager"},
+    )
+    assert made.status_code == 200 and made.json()["role"] == "manager"
+
+    manager = _login(client, "fin@example.com")
+    desk = client.post(
+        "/api/staff/employees", headers=manager,
+        json={"email": "desk@example.com", "name": "Desk", "password": "secret1"},
+    )
+    assert desk.status_code == 200 and desk.json()["role"] == "employee"
+
+    # A cash desk user cannot add anyone.
+    employee = _login(client, "desk@example.com")
+    blocked = client.post(
+        "/api/staff/employees", headers=employee,
+        json={"email": "x@example.com", "name": "X", "password": "secret1"},
+    )
+    assert blocked.status_code == 403
