@@ -51,7 +51,7 @@ function EmployeesPanel() {
     try {
       await api("/api/staff/employees", {
         method: "POST",
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name, email, ...(password ? { password } : {}) }),
       });
       setName("");
       setEmail("");
@@ -105,7 +105,7 @@ function EmployeesPanel() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Add employee</CardTitle>
-            <CardDescription>They sign in with this email and password</CardDescription>
+            <CardDescription>They sign in with their Google account, or with this email and a password</CardDescription>
           </CardHeader>
           <CardContent>
             <form className="space-y-3" onSubmit={onSubmit}>
@@ -124,15 +124,17 @@ function EmployeesPanel() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">Password (optional)</Label>
                 <Input
                   id="password"
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   minLength={6}
-                  required
                 />
+                <p className="text-xs text-stone-500">
+                  Leave empty if they will sign in with their @learnerspoint.org Google account.
+                </p>
               </div>
               {error ? <p className="text-sm text-red-700">{error}</p> : null}
               {ok ? <p className="text-sm text-emerald-700">{ok}</p> : null}

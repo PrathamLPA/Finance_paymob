@@ -440,6 +440,11 @@ class Settings(BaseSettings):
     paymob_integration_id_tabby: int = 52169
     paymob_integration_id_tamara: int = 52266
     paymob_hmac_secret: str = ""
+    # "Sign in with Google" for staff. Needs a Google OAuth Web client id (not a secret).
+    # Empty = the Gmail / Google Drive client id is used. Only registered people can sign in.
+    google_login_client_id: str = ""
+    # Only Google accounts of this domain may use it. Empty = any registered email.
+    google_login_allowed_domain: str = "learnerspoint.org"
     # Desk POS payments: look the slip's transaction number up in Paymob.
     # off = no check, warn = show the result but never block, block = only a confirmed payment passes.
     pos_verification_mode: str = "warn"
@@ -516,6 +521,11 @@ class Settings(BaseSettings):
     gmail_client_secret: str = ""
     gmail_refresh_token: str = ""
     gmail_redirect_uri: str = ""
+
+    @property
+    def google_login_effective_client_id(self) -> str:
+        """The sign-in client id; empty falls back to the Gmail / Drive Google client."""
+        return (self.google_login_client_id or self.gmail_oauth_client_id or "").strip()
 
     @property
     def gmail_oauth_client_id(self) -> str:

@@ -39,7 +39,7 @@ def _parse_optional_date(value: str | None, field_name: str) -> date | None:
 class EmployeeCreateBody(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=6)
+    password: str | None = Field(default=None, min_length=6)
 
 
 class EmployeePatchBody(BaseModel):

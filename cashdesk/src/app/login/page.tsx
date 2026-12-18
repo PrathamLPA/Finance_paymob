@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   api,
@@ -23,6 +23,27 @@ function roleMatches(userRole: string, asRole: string): boolean {
   return true;
 }
 
+type GoogleConfig = { enabled: boolean; client_id: string; domain: string };
+
+// Minimal types for Google's sign-in script (loaded from accounts.google.com).
+type GoogleIdApi = {
+  initialize: (options: {
+    client_id: string;
+    callback: (response: { credential?: string }) => void;
+    hd?: string;
+    use_fedcm_for_prompt?: boolean;
+  }) => void;
+  renderButton: (element: HTMLElement, options: Record<string, string | number>) => void;
+};
+
+declare global {
+  interface Window {
+    google?: { accounts: { id: GoogleIdApi } };
+  }
+}
+
+const GOOGLE_SCRIPT = "https://accounts.google.com/gsi/client";
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -31,6 +52,85 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [signedIn, setSignedIn] = useState<StaffUser | null>(null);
   const [asRole, setAsRole] = useState("");
+  const [google, setGoogle] = useState<GoogleConfig | null>(null);
+  const googleButton = useRef<HTMLDivElement>(null);
+
+  // Same steps after any kind of sign-in: check the page's role, remember the user, go to their page.
+  const finishLogin = useCallback(
+    async (res: { token: string; user: StaffUser }, wanted: string) => {
+      if (wanted && !roleMatches(res.user.role, wanted)) {
+        await api("/api/staff/logout", { method: "POST" });
+        setError(
+          wanted === "admin"
+            ? "This account is not the developer admin. Sign in with the admin email."
+            : wanted === "manager"
+              ? "This account is not a finance manager. Sign in with the manager email."
+              : "This account cannot open that page."
+        );
+        return;
+      }
+      setToken(res.token);
+      setCachedUser(res.user);
+      router.replace(pageFor(wanted, res.user));
+    },
+    [router]
+  );
+
+  useEffect(() => {
+    api<GoogleConfig>("/api/staff/google-config")
+      .then((cfg) => setGoogle(cfg.enabled ? cfg : null))
+      .catch(() => setGoogle(null));
+  }, []);
+
+  useEffect(() => {
+    if (!google) return;
+    const config = google;
+    function draw() {
+      const id = window.google?.accounts.id;
+      if (!id || !googleButton.current) return;
+      id.initialize({
+        client_id: config.client_id,
+        hd: config.domain || undefined,
+        callback: async (response) => {
+          if (!response.credential) return;
+          setError("");
+          setLoading(true);
+          try {
+            const res = await api<{ token: string; user: StaffUser }>("/api/staff/google-login", {
+              method: "POST",
+              body: JSON.stringify({ credential: response.credential }),
+            });
+            await finishLogin(res, new URLSearchParams(window.location.search).get("as") || "");
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Google sign-in failed");
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      googleButton.current.innerHTML = "";
+      id.renderButton(googleButton.current, {
+        theme: "outline",
+        size: "large",
+        text: "signin_with",
+        shape: "rectangular",
+        width: 320,
+      });
+    }
+    if (window.google?.accounts?.id) {
+      draw();
+      return;
+    }
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${GOOGLE_SCRIPT}"]`);
+    if (!script) {
+      script = document.createElement("script");
+      script.src = GOOGLE_SCRIPT;
+      script.async = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener("load", draw);
+    return () => script?.removeEventListener("load", draw);
+  }, [google, finishLogin]);
 
   useEffect(() => {
     const as = new URLSearchParams(window.location.search).get("as") || "";
@@ -48,20 +148,7 @@ export default function LoginPage() {
         method: "POST",
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      if (asRole && !roleMatches(res.user.role, asRole)) {
-        await api("/api/staff/logout", { method: "POST" });
-        setError(
-          asRole === "admin"
-            ? "This account is not the developer admin. Sign in with the admin email."
-            : asRole === "manager"
-              ? "This account is not a finance manager. Sign in with the manager email."
-              : "This account cannot open that page."
-        );
-        return;
-      }
-      setToken(res.token);
-      setCachedUser(res.user);
-      router.replace(pageFor(asRole, res.user));
+      await finishLogin(res, asRole);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Login failed";
       console.error("[Finance login]", { api: API_BASE, email, error: message });
@@ -87,6 +174,19 @@ export default function LoginPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {google ? (
+            <div className="mb-5 space-y-3">
+              <div ref={googleButton} className="flex min-h-[44px] justify-center" />
+              <p className="text-center text-xs text-stone-500">
+                For people with a @{google.domain || "company"} Google account that the admin has added.
+              </p>
+              <div className="flex items-center gap-3 text-xs text-stone-400">
+                <span className="h-px flex-1 bg-stone-200" />
+                or sign in with email and password
+                <span className="h-px flex-1 bg-stone-200" />
+              </div>
+            </div>
+          ) : null}
           {signedIn && (!asRole || roleMatches(signedIn.role, asRole)) ? (
             <div className="mb-4 rounded-lg border border-stone-200 bg-stone-50 px-3 py-3 text-sm text-stone-700">
               <p>

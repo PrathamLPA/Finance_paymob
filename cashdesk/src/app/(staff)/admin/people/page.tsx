@@ -48,7 +48,7 @@ function PeoplePage({ meId }: { meId: number }) {
     try {
       await api("/api/staff/admin/people", {
         method: "POST",
-        body: JSON.stringify({ name, email, password, role }),
+        body: JSON.stringify({ name, email, role, ...(password ? { password } : {}) }),
       });
       setName("");
       setEmail("");
@@ -133,8 +133,11 @@ function PeoplePage({ meId }: { meId: number }) {
                 <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input id="password" type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <Label htmlFor="password">Password (optional)</Label>
+                <Input id="password" type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
+                <p className="text-xs text-stone-500">
+                  Leave empty if this person will sign in with their Google account (@learnerspoint.org).
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="role">Role</Label>

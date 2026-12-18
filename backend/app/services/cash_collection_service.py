@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import secrets
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -537,10 +538,12 @@ class CashCollectionService:
         self.db.refresh(row)
         return row
 
-    def create_employee(self, *, email: str, name: str, password: str) -> StaffUser:
+    def create_employee(self, *, email: str, name: str, password: str | None = None) -> StaffUser:
+        """No password means the person signs in with Google only (a random one is stored)."""
         email = email.strip().lower()
-        if not email or not name.strip() or not password:
-            raise ValueError("Email, name, and password are required")
+        if not email or not name.strip():
+            raise ValueError("Email and name are required")
+        password = password or secrets.token_urlsafe(32)
         existing = self.db.scalar(select(StaffUser).where(StaffUser.email == email))
         if existing:
             raise ValueError("An account with this email already exists")

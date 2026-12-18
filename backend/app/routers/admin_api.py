@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -43,7 +44,8 @@ _ROLES = {ROLE_ADMIN, ROLE_MANAGER, ROLE_EMPLOYEE}
 class StaffCreateBody(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=6)
+    # Leave out for people who only sign in with Google.
+    password: str | None = Field(default=None, min_length=6)
     role: Literal["admin", "manager", "employee"] = "employee"
 
 
@@ -211,7 +213,7 @@ def create_person(
     user = StaffUser(
         email=email,
         name=body.name.strip(),
-        password_hash=hash_password(body.password),
+        password_hash=hash_password(body.password or secrets.token_urlsafe(32)),
         role=body.role,
         is_active=True,
     )
