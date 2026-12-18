@@ -682,6 +682,9 @@ class CashCollectionService:
             "details_ready": self._collection_details_ready(row),
             "details_ready_at": row.details_ready_at.isoformat() if row.details_ready_at else None,
             "payment_session_id": row.payment_session_id,
+            "pos_transaction_id": row.pos_transaction_id,
+            "pos_check_status": row.pos_check_status,
+            "pos_check_note": row.pos_check_note,
             "has_proof": bool(row.proof_path),
             "proof_original_name": row.proof_original_name,
             "proof_content_type": row.proof_content_type,
@@ -982,6 +985,9 @@ class CashCollectionService:
                         course or "",
                         str(wf.bitrix_lead_id if wf else ""),
                         employee_name or "",
+                        txn.transaction_id or "",
+                        txn.paymob_order_id or "",
+                        txn.merchant_order_id or "",
                     ]
                 ).lower()
                 if needle not in hay:
@@ -990,6 +996,7 @@ class CashCollectionService:
                 {
                     "id": txn.id,
                     "transaction_id": txn.transaction_id,
+                    "paymob_order_id": txn.paymob_order_id,
                     "workflow_id": wf.id if wf else None,
                     "channel": channel_label,
                     "amount": str(txn.amount),

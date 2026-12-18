@@ -25,6 +25,28 @@ from app.models.staff_user import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, Staff
 logger = logging.getLogger(__name__)
 
 
+# The payment types the admin can switch on or off one by one.
+CHANNELS: list[tuple[str, str]] = [
+    ("online", "Online card (Paymob)"),
+    ("tabby", "Tabby"),
+    ("tamara", "Tamara"),
+    ("bank_transfer", "Bank transfer"),
+    ("cash", "Cash at the desk"),
+    ("pos", "Card machine (POS) at the desk"),
+]
+CHANNEL_KEYS = {key for key, _ in CHANNELS}
+
+
+def channel_of(source_type: str | None) -> str:
+    """The payment type a transaction belongs to (anything else paid online is "online")."""
+    value = (source_type or "").strip().lower()
+    return value if value in CHANNEL_KEYS else "online"
+
+
+def _channel_setting_key(channel: str) -> str:
+    return f"{KEY_FINANCE_MANAGER_VERIFICATION}_{channel}"
+
+
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -36,12 +58,50 @@ class FinanceVerificationService:
         # Job key of the background invoice / Bitrix work started by the last approval.
         self.last_job_key: str | None = None
 
-    def is_enabled(self) -> bool:
-        """DB value wins after someone uses the admin switch. Otherwise the env default."""
+    def default_enabled(self) -> bool:
+        """The all-payments switch. The DB value wins after the admin uses it, else the env default."""
         row = self.db.get(AppSetting, KEY_FINANCE_MANAGER_VERIFICATION)
         if row is None:
             return bool(self.settings.finance_manager_verification)
         return _truthy(row.value)
+
+    def channel_enabled(self, channel: str) -> bool:
+        """Does a payment of this type wait for a finance manager? A type switched on its own
+        follows that switch; otherwise it follows the all-payments switch."""
+        row = self.db.get(AppSetting, _channel_setting_key(channel_of(channel)))
+        if row is not None:
+            return _truthy(row.value)
+        return self.default_enabled()
+
+    def channel_settings(self) -> list[dict[str, Any]]:
+        return [
+            {"channel": key, "label": label, "enabled": self.channel_enabled(key)}
+            for key, label in CHANNELS
+        ]
+
+    def is_enabled(self) -> bool:
+        """True when at least one payment type waits for a finance manager."""
+        return any(item["enabled"] for item in self.channel_settings())
+
+    def set_channel(self, channel: str, enabled: bool, staff: StaffUser) -> bool:
+        if channel not in CHANNEL_KEYS:
+            raise ValueError("Unknown payment type")
+        key = _channel_setting_key(channel)
+        row = self.db.get(AppSetting, key)
+        if row is None:
+            row = AppSetting(key=key, value="")
+            self.db.add(row)
+        row.value = "true" if enabled else "false"
+        row.updated_by_id = staff.id
+        row.updated_at = datetime.now(timezone.utc)
+        self.db.commit()
+        logger.info(
+            "Finance manager verification for %s %s by %s",
+            channel,
+            "on" if enabled else "off",
+            staff.email,
+        )
+        return enabled
 
     def set_enabled(self, enabled: bool, staff: StaffUser) -> bool:
         row = self.db.get(AppSetting, KEY_FINANCE_MANAGER_VERIFICATION)
@@ -51,9 +111,14 @@ class FinanceVerificationService:
         row.value = "true" if enabled else "false"
         row.updated_by_id = staff.id
         row.updated_at = datetime.now(timezone.utc)
+        # The all-payments switch sets every payment type, so drop any single-type choices.
+        for key in CHANNEL_KEYS:
+            single = self.db.get(AppSetting, _channel_setting_key(key))
+            if single is not None:
+                self.db.delete(single)
         self.db.commit()
         logger.info(
-            "Finance manager verification %s by %s",
+            "Finance manager verification %s for all payment types by %s",
             "on" if enabled else "off",
             staff.email,
         )
@@ -84,7 +149,9 @@ class FinanceVerificationService:
             if existing.status == STATUS_PENDING or existing.status == STATUS_REJECTED:
                 return True
             return False
-        if finance_release or dev_simulate or not self.is_enabled():
+        if finance_release or dev_simulate or not self.channel_enabled(
+            channel_of(transaction.source_type)
+        ):
             return False
         row = FinanceVerification(
             payment_transaction_id=transaction.id,

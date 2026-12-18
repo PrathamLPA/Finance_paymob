@@ -27,6 +27,7 @@ from app.models.payment_session import PaymentSession
 from app.models.price_approval import PriceApproval
 from app.models.payment_transaction import PaymentTransaction
 from app.models.staff_user import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, StaffUser
+from app.services import pos_verification
 from app.services.finance_verification_service import FinanceVerificationService
 from app.services.staff_auth import hash_password
 
@@ -104,6 +105,8 @@ def admin_overview(
     ) or 0
     return {
         "finance_manager_verification": service.is_enabled(),
+        "verification_channels": service.channel_settings(),
+        "pos_verification_mode": pos_verification.get_mode(db),
         "staff": staff,
         "staff_total": sum(staff.values()),
         "transactions": int(txn_count),
@@ -141,14 +144,47 @@ def clear_data(
     return {"data_mode": mode, "deleted": deleted}
 
 
+class PosModeBody(BaseModel):
+    mode: str
+
+
+@router.put("/pos-verification")
+def set_pos_verification(
+    body: PosModeBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    try:
+        mode = pos_verification.set_mode(db, body.mode, admin)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"pos_verification_mode": mode}
+
+
+@router.put("/verification/channels/{channel}")
+def set_verification_channel(
+    channel: str,
+    body: VerificationToggleBody,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    service = FinanceVerificationService(db)
+    try:
+        service.set_channel(channel, body.enabled, admin)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"channels": service.channel_settings(), "finance_manager_verification": service.is_enabled()}
+
+
 @router.put("/verification")
 def set_verification(
     body: VerificationToggleBody,
     db: Session = Depends(get_db),
     admin: StaffUser = Depends(require_admin),
 ) -> dict[str, Any]:
-    enabled = FinanceVerificationService(db).set_enabled(body.enabled, admin)
-    return {"finance_manager_verification": enabled}
+    service = FinanceVerificationService(db)
+    enabled = service.set_enabled(body.enabled, admin)
+    return {"finance_manager_verification": enabled, "channels": service.channel_settings()}
 
 
 @router.get("/people")
@@ -212,6 +248,26 @@ def patch_person(
     return _person(user)
 
 
+@router.delete("/people/{user_id}")
+def delete_person(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin: StaffUser = Depends(require_admin),
+) -> dict[str, Any]:
+    from app.services.staff_auth import delete_staff_user
+
+    user = db.get(StaffUser, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Person not found")
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    try:
+        delete_staff_user(db, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"deleted": True, "id": user_id}
+
+
 @router.get("/verifications")
 def list_verifications(
     status: str | None = None,
@@ -221,6 +277,7 @@ def list_verifications(
     service = FinanceVerificationService(db)
     return {
         "enabled": service.is_enabled(),
+        "channels": service.channel_settings(),
         "items": service.list_items(status=status),
     }
 

@@ -13,6 +13,7 @@ import { money } from "@/lib/utils";
 export type TxnRow = {
   id: number;
   transaction_id?: string;
+  paymob_order_id?: string | null;
   workflow_id: number | null;
   channel: string;
   amount: string;
@@ -197,6 +198,9 @@ function TransactionDetailModal({
                 }
               />
               <DetailRow label="Txn ref" value={row.transaction_id || `#${row.id}`} />
+              {row.paymob_order_id ? (
+                <DetailRow label="Paymob order" value={row.paymob_order_id} />
+              ) : null}
               <DetailRow label="Zoho invoice" value={row.zoho_invoice_id || "Not created yet"} />
             </dl>
           </section>
@@ -344,6 +348,7 @@ export function TransactionTable({
             <TH>When</TH>
             <TH>Customer / course</TH>
             <TH>Channel</TH>
+            <TH>Transaction ID</TH>
             <TH>Amount</TH>
             <TH>Paid / left</TH>
             <TH>Invoice</TH>
@@ -353,7 +358,7 @@ export function TransactionTable({
         <TBody>
           {items.length === 0 ? (
             <TR>
-              <TD colSpan={7} className="py-10 text-center text-stone-500">
+              <TD colSpan={8} className="py-10 text-center text-stone-500">
                 No transactions match your filters
               </TD>
             </TR>
@@ -387,6 +392,9 @@ export function TransactionTable({
               >
                 {row.channel === "pos" ? "POS" : row.channel}
               </Badge>
+                </TD>
+                <TD className="whitespace-nowrap font-mono text-xs text-stone-700">
+                  {row.transaction_id || `#${row.id}`}
                 </TD>
                 <TD className="font-semibold text-stone-900">{money(row.amount, row.currency)}</TD>
                 <TD className="text-xs text-stone-600">

@@ -8,6 +8,7 @@ import {
   Banknote,
   ClipboardList,
   FileText,
+  Hourglass,
   LayoutDashboard,
   Link2,
   List,
@@ -58,6 +59,7 @@ export function AppShell({
     { href: "/admin/verification", label: "Finance check", icon: ShieldCheck, section: "Money" },
     { href: "/admin/payment-links", label: "Payment links", icon: Link2 },
     { href: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight },
+    { href: "/manager/receivables", label: "Receivables", icon: Hourglass },
     { href: "/manager/cash-queue", label: "Cash queue", icon: Banknote },
     { href: "/collected", label: "Collected from", icon: List },
     { href: "/manager/bank-transfers", label: "Bank transfers", icon: Receipt },
@@ -70,6 +72,7 @@ export function AppShell({
   const managerLinks: NavItem[] = [
     { href: "/manager", label: "Overview", icon: LayoutDashboard },
     { href: "/manager/transactions", label: "Transactions", icon: ArrowLeftRight },
+    { href: "/manager/receivables", label: "Receivables", icon: Hourglass },
     { href: "/manager/cash-queue", label: "Cash queue", icon: Banknote },
     { href: "/collected", label: "Collected from", icon: List },
     { href: "/manager/bank-transfers", label: "Bank transfers", icon: Receipt },

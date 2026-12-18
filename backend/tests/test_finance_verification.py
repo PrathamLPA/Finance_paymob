@@ -118,3 +118,76 @@ def test_switch_on_queues_and_admin_can_turn_it_off(db_session):
     assert db_session.query(FinanceVerification).count() == 1
     service.set_enabled(False, admin)
     assert service.is_enabled() is False
+
+
+def _admin(db) -> StaffUser:
+    admin = StaffUser(
+        email="admin2@example.com", name="Admin", password_hash=hash_password("secret1"),
+        role=ROLE_ADMIN, is_active=True,
+    )
+    db.add(admin)
+    db.commit()
+    return admin
+
+
+def _held(service, workflow, txn) -> bool:
+    return service.hold_if_required(
+        workflow, txn, amount=Decimal("10.00"), currency="AED", comment_prefix="Payment successful",
+        skip_zoho=False, skip_deals=False, finance_release=False, dev_simulate=False,
+    )
+
+
+def test_each_payment_type_can_be_switched_on_by_itself(db_session):
+    from app.services.finance_verification_service import channel_of
+
+    admin = _admin(db_session)
+    service = FinanceVerificationService(db_session, _settings())  # the all-payments switch is off
+    assert [c["enabled"] for c in service.channel_settings()] == [False] * 6
+    assert service.is_enabled() is False
+
+    service.set_channel("bank_transfer", True, admin)
+    service.set_channel("cash", True, admin)
+    on = {c["channel"] for c in service.channel_settings() if c["enabled"]}
+    assert on == {"bank_transfer", "cash"} and service.is_enabled() is True
+
+    # Cash and bank transfer wait; online card and POS do not.
+    for n, (source, expected) in enumerate(
+        [("cash", True), ("bank_transfer", True), ("card", False), ("pos", False), ("tabby", False)]
+    ):
+        workflow = CustomerWorkflow(
+            bitrix_lead_id=596000 + n, customer_name="Ada", total_amount=Decimal("10"),
+            amount_paid=Decimal("10"), currency="AED")
+        db_session.add(workflow)
+        db_session.commit()
+        txn = PaymentTransaction(
+            workflow_id=workflow.id, transaction_id=f"T-{n}", amount=Decimal("10"), currency="AED",
+            remaining_balance=Decimal("0"), source_type=source, success=True)
+        db_session.add(txn)
+        db_session.commit()
+        assert _held(service, workflow, txn) is expected, source
+    # A Paymob payment type such as "card" or "wallet" counts as online.
+    assert channel_of("card") == "online" and channel_of(None) == "online"
+    assert channel_of("Bank_Transfer") == "bank_transfer"
+
+
+def test_a_single_type_can_be_off_while_the_rest_are_on_and_the_master_switch_resets_them(db_session):
+    admin = _admin(db_session)
+    service = FinanceVerificationService(db_session, _settings(finance_manager_verification=True))
+    assert all(c["enabled"] for c in service.channel_settings())
+
+    service.set_channel("cash", False, admin)
+    state = {c["channel"]: c["enabled"] for c in service.channel_settings()}
+    assert state["cash"] is False and state["online"] is True and service.is_enabled() is True
+
+    service.set_enabled(True, admin)  # "all payments" puts every type back on
+    assert all(c["enabled"] for c in service.channel_settings())
+    service.set_enabled(False, admin)
+    assert not any(c["enabled"] for c in service.channel_settings())
+    assert service.is_enabled() is False
+
+    try:
+        service.set_channel("crypto", True, admin)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown payment type must be refused")

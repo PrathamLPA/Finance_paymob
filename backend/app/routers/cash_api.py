@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.db.session import get_db
 from app.deps.staff import get_current_staff, require_manager, scope_to_data_mode
-from app.models.staff_user import ROLE_MANAGER, StaffUser
+from app.models.staff_user import ROLE_EMPLOYEE, ROLE_MANAGER, StaffUser
 from app.services.cash_collection_service import CashCollectionService
 from app.services.workflow_orchestrator import WorkflowOrchestrator
 
@@ -98,6 +98,42 @@ def cash_claim(
     return service.collection_to_dict(row)
 
 
+class PosVerifyBody(BaseModel):
+    transaction_id: str = ""
+    amount: str | None = None
+
+
+@router.post("/cash/{collection_id}/verify-pos")
+async def cash_verify_pos(
+    collection_id: int,
+    body: PosVerifyBody,
+    db: Session = Depends(get_db),
+    staff: StaffUser = Depends(get_current_staff),
+) -> dict[str, Any]:
+    """Look the POS slip's transaction number up in Paymob before the payment is confirmed."""
+    from app.integrations.factory import get_paymob_client
+    from app.models.cash_collection import CashCollection
+    from app.services import pos_verification
+
+    row = db.get(CashCollection, collection_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Cash collection not found")
+    if staff.role == ROLE_EMPLOYEE and row.claimed_by_id != staff.id:
+        raise HTTPException(status_code=403, detail="Only the claiming employee can check this payment")
+    mode = pos_verification.get_mode(db)
+    if mode == "off":
+        return {"mode": mode, "status": "off", "ok": True, "message": "", "amount": None}
+    try:
+        amount = Decimal(body.amount.strip()) if body.amount and body.amount.strip() else None
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid amount") from exc
+    check = await pos_verification.check_pos_transaction(
+        db, get_paymob_client(), row, body.transaction_id, amount
+    )
+    return {"mode": mode, "status": check.status, "ok": check.ok,
+            "message": check.message, "amount": check.amount}
+
+
 @router.post("/cash/{collection_id}/collect")
 async def cash_collect(
     collection_id: int,
@@ -106,6 +142,7 @@ async def cash_collect(
     proof: UploadFile = File(...),
     amount: str | None = Form(default=None),
     collect_method: str = Form(default="cash"),
+    pos_transaction_id: str | None = Form(default=None),
 ) -> dict[str, Any]:
     from app.models.cash_collection import (
         COLLECT_METHOD_CASH,
@@ -122,6 +159,28 @@ async def cash_collect(
     if not row:
         raise HTTPException(status_code=404, detail="Cash collection not found")
 
+    chosen: Decimal | None = None
+    if amount and str(amount).strip():
+        try:
+            chosen = Decimal(str(amount).strip())
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid amount") from exc
+
+    pos_check = None
+    pos_mode = "off"
+    if method == COLLECT_METHOD_POS:
+        from app.integrations.factory import get_paymob_client
+        from app.services import pos_verification
+
+        pos_mode = pos_verification.get_mode(db)
+        if pos_mode != "off":
+            # Checked again here, so a result shown on the screen cannot be faked.
+            pos_check = await pos_verification.check_pos_transaction(
+                db, get_paymob_client(), row, pos_transaction_id, chosen
+            )
+            if pos_mode == "block" and not pos_check.ok:
+                raise HTTPException(status_code=400, detail=pos_check.message)
+
     data = await proof.read()
     try:
         # The Google Drive upload is blocking (about 5 s with folder creation). Run it
@@ -137,13 +196,6 @@ async def cash_collect(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    chosen: Decimal | None = None
-    if amount and str(amount).strip():
-        try:
-            chosen = Decimal(str(amount).strip())
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid amount") from exc
-
     orchestrator = WorkflowOrchestrator(db)
     try:
         workflow = await orchestrator.collect_cash(
@@ -156,6 +208,12 @@ async def cash_collect(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     row = db.get(CashCollection, collection_id)
+    if row is not None and method == COLLECT_METHOD_POS:
+        row.pos_transaction_id = (pos_transaction_id or "").strip()[:64] or None
+        row.pos_check_status = pos_check.status if pos_check else "not_checked"
+        row.pos_check_note = (pos_check.message if pos_check else "")[:500] or None
+        db.commit()
+        db.refresh(row)
     return {
         "collection": service.collection_to_dict(row) if row else None,
         "workflow": {
@@ -369,6 +427,25 @@ def patch_employee(
     }
 
 
+@router.delete("/employees/{employee_id}")
+def delete_employee(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    _manager: StaffUser = Depends(require_manager),
+) -> dict[str, Any]:
+    from app.models.staff_user import ROLE_EMPLOYEE
+    from app.services.staff_auth import delete_staff_user
+
+    user = db.get(StaffUser, employee_id)
+    if user is None or user.role != ROLE_EMPLOYEE:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    try:
+        delete_staff_user(db, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"deleted": True, "id": employee_id}
+
+
 @router.get("/dashboard")
 def manager_dashboard(
     db: Session = Depends(get_db),
@@ -401,6 +478,33 @@ def manager_transactions(
         sort_dir=sort_dir,
     )
     return {"items": items}
+
+
+@router.get("/receivables")
+def receivables(
+    status: Literal["all", "overdue", "due_soon", "on_track", "unscheduled", "paid"] = Query(default="all"),
+    q: str | None = None,
+    date_from: str | None = Query(default=None, description="Next due date from, YYYY-MM-DD"),
+    date_to: str | None = Query(default=None, description="Next due date to, YYYY-MM-DD"),
+    sort_by: Literal["days_overdue", "left", "next_due", "customer_name", "total"] = Query(
+        default="days_overdue"
+    ),
+    sort_dir: Literal["asc", "desc"] = Query(default="desc"),
+    db: Session = Depends(get_db),
+    _manager: StaffUser = Depends(require_manager),
+) -> dict[str, Any]:
+    """Who still owes money, who is overdue, and who has paid, one row per order."""
+    from app.services.receivables import build_receivables
+
+    return build_receivables(
+        db,
+        status=status,
+        q=q,
+        date_from=_parse_optional_date(date_from, "date_from"),
+        date_to=_parse_optional_date(date_to, "date_to"),
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
 
 
 @router.get("/bank-transfers")

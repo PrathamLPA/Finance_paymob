@@ -69,6 +69,10 @@ class CashCollection(Base):
     details_ready_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # POS desk payments: the number typed from the machine slip, and what Paymob said about it.
+    pos_transaction_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    pos_check_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    pos_check_note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     # Photo / screenshot of cash handover (required at collect time)
     proof_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     proof_content_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

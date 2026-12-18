@@ -26,13 +26,19 @@ type Item = {
 function VerificationQueue() {
   const [enabled, setEnabled] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
+  const [required, setRequired] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const toast = useToast();
 
   const refresh = useCallback(async () => {
-    const res = await api<{ enabled: boolean; items: Item[] }>("/api/staff/admin/verifications");
+    const res = await api<{
+      enabled: boolean;
+      channels?: { label: string; enabled: boolean }[];
+      items: Item[];
+    }>("/api/staff/admin/verifications");
     setEnabled(res.enabled);
+    setRequired((res.channels ?? []).filter((c) => c.enabled).map((c) => c.label));
     setItems(res.items);
   }, []);
 
@@ -88,6 +94,9 @@ function VerificationQueue() {
       <Badge variant={enabled ? "warning" : "muted"}>
         {enabled ? "Check required" : "Check off"} · {pending.length} waiting
       </Badge>
+      {enabled && required.length ? (
+        <p className="text-sm text-stone-600">Needs your check: {required.join(", ")}.</p>
+      ) : null}
       <Card>
         <CardContent className="px-0 pb-0 pt-0">
           <Table>

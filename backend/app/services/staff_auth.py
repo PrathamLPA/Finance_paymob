@@ -153,3 +153,35 @@ def sync_bootstrap_admin_credentials(db: Session, settings: Settings | None = No
     db.commit()
     db.refresh(user)
     return user
+
+
+def staff_history_count(db: Session, user_id: int) -> int:
+    """How many records (collections, deposits, transfers, approvals...) point at this person.
+
+    Counted across every table that references staff_users, in every data mode, so a
+    person with any history is never removed (that would break the records).
+    """
+    from sqlalchemy import func
+
+    import app.models  # noqa: F401  (make sure every model is registered)
+    from app.db.session import Base
+
+    total = 0
+    for table in Base.metadata.sorted_tables:
+        for fk in table.foreign_keys:
+            if fk.column.table.name == StaffUser.__tablename__ and fk.column.name == "id":
+                total += db.execute(
+                    select(func.count()).select_from(table).where(fk.parent == user_id)
+                ).scalar_one()
+    return int(total)
+
+
+def delete_staff_user(db: Session, user: StaffUser) -> None:
+    """Delete an account that was never used. Anyone with history must be deactivated instead."""
+    if staff_history_count(db, user.id):
+        raise ValueError(
+            f"{user.name} has payment or approval history, so the account cannot be deleted. "
+            "Deactivate it instead: they can no longer sign in and the records stay."
+        )
+    db.delete(user)
+    db.commit()

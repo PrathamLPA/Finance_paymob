@@ -369,3 +369,78 @@ def test_admin_alone_is_enough_to_set_up_the_whole_team(client, db_session, monk
         json={"email": "x@example.com", "name": "X", "password": "secret1"},
     )
     assert blocked.status_code == 403
+
+
+def test_delete_people_only_when_they_have_no_history(client, db_session):
+    from app.models.app_setting import AppSetting
+
+    admin_user = _make_user(db_session, email="admin@example.com", role=ROLE_ADMIN)
+    manager_user = _make_user(db_session, email="fin@example.com", role=ROLE_MANAGER)
+    fresh = _make_user(db_session, email="new@example.com", role="employee")
+    used = _make_user(db_session, email="used@example.com", role="employee")
+    db_session.add(AppSetting(key="demo", value="x", updated_by_id=used.id))  # has history
+    db_session.commit()
+    admin = _login(client, "admin@example.com")
+
+    # An account that was never used can be deleted.
+    gone = client.delete(f"/api/staff/admin/people/{fresh.id}", headers=admin)
+    assert gone.status_code == 200 and gone.json()["deleted"] is True
+    assert db_session.get(StaffUser, fresh.id) is None
+
+    # One with history is refused and kept (deactivate instead).
+    kept = client.delete(f"/api/staff/admin/people/{used.id}", headers=admin)
+    assert kept.status_code == 409 and "Deactivate" in kept.json()["detail"]
+    assert db_session.get(StaffUser, used.id) is not None
+
+    # Not yourself, not someone who does not exist, and only the admin may do it.
+    assert client.delete(f"/api/staff/admin/people/{admin_user.id}", headers=admin).status_code == 400
+    assert client.delete("/api/staff/admin/people/99999", headers=admin).status_code == 404
+    manager = _login(client, "fin@example.com")
+    assert client.delete(f"/api/staff/admin/people/{manager_user.id}", headers=manager).status_code == 403
+
+
+def test_a_manager_can_delete_only_cash_desk_people(client, db_session):
+    _make_user(db_session, email="fin@example.com", role=ROLE_MANAGER)
+    other_manager = _make_user(db_session, email="fin2@example.com", role=ROLE_MANAGER)
+    desk = _make_user(db_session, email="desk@example.com", role="employee")
+    manager = _login(client, "fin@example.com")
+
+    assert client.delete(f"/api/staff/employees/{other_manager.id}", headers=manager).status_code == 404
+    assert db_session.get(StaffUser, other_manager.id) is not None
+    assert client.delete(f"/api/staff/employees/{desk.id}", headers=manager).status_code == 200
+    assert db_session.get(StaffUser, desk.id) is None
+
+    employee = _make_user(db_session, email="d2@example.com", role="employee")
+    token = _login(client, "d2@example.com")
+    assert client.delete(f"/api/staff/employees/{employee.id}", headers=token).status_code == 403
+
+
+def test_admin_can_set_the_finance_check_for_each_payment_type(client, db_session):
+    _make_user(db_session, email="admin@example.com", role=ROLE_ADMIN)
+    _make_user(db_session, email="fin@example.com", role=ROLE_MANAGER)
+    admin = _login(client, "admin@example.com")
+
+    overview = client.get("/api/staff/admin/overview", headers=admin).json()
+    channels = {c["channel"]: c["enabled"] for c in overview["verification_channels"]}
+    assert set(channels) == {"online", "tabby", "tamara", "bank_transfer", "cash", "pos"}
+    assert not any(channels.values()) and overview["finance_manager_verification"] is False
+
+    res = client.put("/api/staff/admin/verification/channels/cash", headers=admin, json={"enabled": True})
+    assert res.status_code == 200
+    state = {c["channel"]: c["enabled"] for c in res.json()["channels"]}
+    assert state["cash"] is True and state["online"] is False
+    assert res.json()["finance_manager_verification"] is True
+
+    assert client.put("/api/staff/admin/verification/channels/crypto", headers=admin,
+                      json={"enabled": True}).status_code == 404
+    # Only the admin may change it.
+    manager = _login(client, "fin@example.com")
+    assert client.put("/api/staff/admin/verification/channels/cash", headers=manager,
+                      json={"enabled": False}).status_code == 403
+    # The finance manager can see the state on the Finance check page.
+    listing = client.get("/api/staff/admin/verifications", headers=manager).json()
+    assert {c["channel"]: c["enabled"] for c in listing["channels"]}["cash"] is True
+
+    # The all-payments switch sets every type.
+    allon = client.put("/api/staff/admin/verification", headers=admin, json={"enabled": True}).json()
+    assert all(c["enabled"] for c in allon["channels"])

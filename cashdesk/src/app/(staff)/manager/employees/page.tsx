@@ -77,6 +77,23 @@ function EmployeesPanel() {
     }
   }
 
+  async function deleteEmployee(emp: Employee) {
+    const sure = window.confirm(
+      `Delete ${emp.name} (${emp.email}) for good?\n\n` +
+        "This cannot be undone. Someone who has collected or deposited cash cannot be deleted; deactivate them instead."
+    );
+    if (!sure) return;
+    setError("");
+    setOk("");
+    try {
+      await api(`/api/staff/employees/${emp.id}`, { method: "DELETE" });
+      setOk(`${emp.name} deleted`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -166,6 +183,9 @@ function EmployeesPanel() {
                       <TD className="text-right">
                         <Button size="sm" variant="outline" onClick={() => toggleActive(emp)}>
                           {emp.is_active ? "Deactivate" : "Activate"}
+                        </Button>
+                        <Button size="sm" variant="danger" className="ml-2" onClick={() => deleteEmployee(emp)}>
+                          Delete
                         </Button>
                       </TD>
                     </TR>

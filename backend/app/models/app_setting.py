@@ -12,6 +12,7 @@ from app.db.session import Base
 
 KEY_FINANCE_MANAGER_VERIFICATION = "finance_manager_verification"
 KEY_DATA_MODE = "data_mode"
+KEY_POS_VERIFICATION_MODE = "pos_verification_mode"
 
 
 class AppSetting(Base):

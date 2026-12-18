@@ -96,7 +96,8 @@ function TransactionsPage() {
         "Amount paid",
         "Remaining",
         "Collector",
-        "Txn ref",
+        "Transaction ID",
+        "Paymob order ID",
         "Zoho invoice",
         "Invoice synced",
       ],
@@ -114,6 +115,7 @@ function TransactionsPage() {
         row.remaining_balance || "",
         row.employee_name || "",
         row.transaction_id || `#${row.id}`,
+        row.paymob_order_id || "",
         row.zoho_invoice_id || "",
         row.invoice_synced ? "Yes" : "No",
       ]),
@@ -138,7 +140,7 @@ function TransactionsPage() {
         ))}
         <Input
           className="w-52"
-          placeholder="Search customer, course…"
+          placeholder="Search name, course, transaction ID…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />

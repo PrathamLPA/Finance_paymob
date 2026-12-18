@@ -40,7 +40,12 @@ type Collection = {
   details_ready?: boolean;
   details_ready_at?: string | null;
   collect_method?: "cash" | "pos" | string | null;
+  pos_transaction_id?: string | null;
+  pos_check_status?: string | null;
+  pos_check_note?: string | null;
 };
+
+type PosCheck = { mode: string; status: string; ok: boolean; message: string; amount: string | null };
 
 type CollectMethod = "cash" | "pos";
 
@@ -72,6 +77,8 @@ function CollectionDetailModal({
   error,
   proofFile,
   collectMethod,
+  posId,
+  onPosIdChange,
   onCollectMethodChange,
   onProofChange,
   onClose,
@@ -83,6 +90,8 @@ function CollectionDetailModal({
   error: string;
   proofFile: File | null;
   collectMethod: CollectMethod;
+  posId: string;
+  onPosIdChange: (value: string) => void;
   onCollectMethodChange: (method: CollectMethod) => void;
   onProofChange: (file: File | null) => void;
   onClose: () => void;
@@ -91,6 +100,8 @@ function CollectionDetailModal({
 }) {
   const titleId = useId();
   const [mounted, setMounted] = useState(false);
+  const [posCheck, setPosCheck] = useState<PosCheck | null>(null);
+  const [checking, setChecking] = useState(false);
   const isCollected = row.status === "collected";
   const savedProof = useProof(
     isCollected && row.has_proof ? row.proof_url : null,
@@ -115,6 +126,30 @@ function CollectionDetailModal({
       document.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
+
+  async function verifyPos() {
+    setChecking(true);
+    setPosCheck(null);
+    try {
+      setPosCheck(
+        await api<PosCheck>(`/api/staff/cash/${row.id}/verify-pos`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transaction_id: posId.trim() }),
+        })
+      );
+    } catch (err) {
+      setPosCheck({
+        mode: "warn",
+        status: "unavailable",
+        ok: false,
+        message: err instanceof Error ? err.message : "Could not check right now.",
+        amount: null,
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
 
   if (!mounted) return null;
 
@@ -295,6 +330,73 @@ function CollectionDetailModal({
                     : "JPG, PNG, WEBP, or PDF - max 8MB. Required before confirming."}
                 </span>
               </label>
+            </section>
+          ) : null}
+
+          {isClaimed && detailsReady && isPos ? (
+            <section className="txn-modal-panel">
+              <h3 className="text-sm font-semibold text-stone-900">POS transaction number</h3>
+              <p className="mt-1 text-sm leading-relaxed text-stone-600">
+                Type the transaction number printed on the POS slip. We ask Paymob whether this
+                payment was really received.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  inputMode="numeric"
+                  value={posId}
+                  onChange={(e) => {
+                    onPosIdChange(e.target.value.replace(/[^0-9]/g, ""));
+                    setPosCheck(null);
+                  }}
+                  placeholder="Transaction number"
+                  className="h-10 w-56 rounded-lg border border-stone-300 bg-white px-3 text-sm"
+                />
+                <Button
+                  variant="outline"
+                  loading={checking}
+                  disabled={!posId.trim()}
+                  onClick={verifyPos}
+                >
+                  Check with Paymob
+                </Button>
+              </div>
+              {posCheck && posCheck.status !== "off" ? (
+                <p
+                  className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
+                    posCheck.ok
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                  role="status"
+                >
+                  {posCheck.ok ? "Received. " : "Not confirmed. "}
+                  {posCheck.message}
+                  {!posCheck.ok && posCheck.mode === "block"
+                    ? " You cannot confirm this payment until it is confirmed."
+                    : null}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isCollected && recordedMethod === "pos" && row.pos_transaction_id ? (
+            <section className="txn-modal-panel">
+              <h3 className="text-sm font-semibold text-stone-900">POS transaction</h3>
+              <dl>
+                <DetailRow label="Number" value={row.pos_transaction_id} />
+                <DetailRow
+                  label="Paymob"
+                  value={
+                    row.pos_check_status === "verified" ? (
+                      <span className="font-medium text-emerald-800">Confirmed received</span>
+                    ) : (
+                      <span className="font-medium text-amber-800">
+                        {row.pos_check_note || "Not confirmed"}
+                      </span>
+                    )
+                  }
+                />
+              </dl>
             </section>
           ) : null}
 
@@ -490,6 +592,7 @@ function EmployeeDesk({ userId }: { userId: number }) {
   const [selected, setSelected] = useState<Collection | null>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [collectMethod, setCollectMethod] = useState<CollectMethod>("cash");
+  const [posId, setPosId] = useState("");
   const [loading, setLoading] = useState(true);
   const [collectors, setCollectors] = useState<CollectorRow[]>([]);
 
@@ -529,6 +632,7 @@ function EmployeeDesk({ userId }: { userId: number }) {
     setSelected(row);
     setProofFile(null);
     setCollectMethod("cash");
+    setPosId("");
     setError("");
     setSuccess("");
   }
@@ -572,6 +676,7 @@ function EmployeeDesk({ userId }: { userId: number }) {
       const body = new FormData();
       body.append("proof", proofFile);
       body.append("collect_method", collectMethod);
+      if (collectMethod === "pos") body.append("pos_transaction_id", posId.trim());
       const res = await api<{ job?: string | null }>(`/api/staff/cash/${id}/collect`, {
         method: "POST",
         body,
@@ -579,6 +684,7 @@ function EmployeeDesk({ userId }: { userId: number }) {
       const posPayment = collectMethod === "pos";
       setProofFile(null);
       setCollectMethod("cash");
+      setPosId("");
       setSelected(null);
       setTab("collected");
       // Take it off the open list immediately, then let the lists catch up.
@@ -713,6 +819,8 @@ function EmployeeDesk({ userId }: { userId: number }) {
           error={error}
           proofFile={proofFile}
           collectMethod={collectMethod}
+          posId={posId}
+          onPosIdChange={setPosId}
           onCollectMethodChange={setCollectMethod}
           onProofChange={setProofFile}
           onClose={() => {

@@ -8,8 +8,11 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
+type Channel = { channel: string; label: string; enabled: boolean };
+
 type Overview = {
   finance_manager_verification: boolean;
+  verification_channels: Channel[];
   pending_verifications: number;
   data_mode: "test" | "live";
 };
@@ -47,7 +50,41 @@ function SettingsPage() {
     }
   }
 
-  const on = Boolean(data?.finance_manager_verification);
+  const channels = data?.verification_channels ?? [];
+  const allOn = channels.length > 0 && channels.every((c) => c.enabled);
+  const someOn = channels.some((c) => c.enabled);
+  const on = allOn;
+
+  async function setChannel(channel: string, enabled: boolean) {
+    setBusy(true);
+    setError("");
+    // Flip it at once; put it back if the server says no.
+    const flip = (value: boolean) =>
+      setData((d) =>
+        d
+          ? {
+              ...d,
+              verification_channels: d.verification_channels.map((c) =>
+                c.channel === channel ? { ...c, enabled: value } : c
+              ),
+            }
+          : d
+      );
+    flip(enabled);
+    try {
+      await api(`/api/staff/admin/verification/channels/${channel}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled }),
+      });
+      void refresh().catch(() => undefined);
+    } catch (err) {
+      flip(!enabled);
+      setError(err instanceof Error ? err.message : "Could not update the switch");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const live = data?.data_mode === "live";
   const [confirmText, setConfirmText] = useState("");
   const [cleared, setCleared] = useState("");
@@ -102,7 +139,7 @@ function SettingsPage() {
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="Turn the manager confirmation on while you are checking the flow. Turn it off when payments should continue on their own."
+        description="Choose which payment types wait for a finance manager before the invoice is sent. Turn a type off when its payments should continue on their own."
       />
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
 
@@ -117,7 +154,9 @@ function SettingsPage() {
         </CardHeader>
         <CardContent className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-stone-900">{on ? "On" : "Off"}</p>
+            <p className="text-sm font-medium text-stone-900">
+              All payment types: {allOn ? "On" : someOn ? "On for some" : "Off"}
+            </p>
             <p className="text-sm text-stone-600">
               {data
                 ? `${data.pending_verifications} payment${data.pending_verifications === 1 ? "" : "s"} waiting`
@@ -137,6 +176,42 @@ function SettingsPage() {
           >
             <span className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
           </button>
+        </CardContent>
+        <CardContent className="border-t border-stone-200 pt-4">
+          <p className="text-sm font-medium text-stone-900">Or choose it for each payment type</p>
+          <p className="mb-3 text-sm text-stone-600">
+            Only the types switched on wait for a finance manager. The others send the invoice and
+            update Bitrix as soon as the payment is recorded.
+          </p>
+          <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200">
+            {channels.map((c) => (
+              <li key={c.channel} className="flex items-center justify-between gap-4 px-3 py-2.5">
+                <div>
+                  <p className="text-sm font-medium text-stone-900">{c.label}</p>
+                  <p className="text-xs text-stone-500">
+                    {c.enabled ? "Waits for a finance manager" : "Goes through on its own"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={c.enabled}
+                  aria-label={`Finance check for ${c.label}`}
+                  disabled={busy || data === null}
+                  onClick={() => setChannel(c.channel, !c.enabled)}
+                  className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50 ${
+                    c.enabled ? "bg-teal-800" : "bg-stone-300"
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                      c.enabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
         </CardContent>
       </Card>
 
@@ -178,6 +253,8 @@ function SettingsPage() {
       <AdmissionsCard />
 
       <CrossSellCard />
+
+      <PosVerificationCard />
 
       <AmUpdatesCard />
 
@@ -616,6 +693,74 @@ function CrossSellCard() {
 }
 
 type AmUpdates = { timeline_note: boolean; todo: boolean };
+
+const POS_MODES = [
+  { value: "off", label: "Off", help: "No check. The desk employee only uploads the slip." },
+  { value: "warn", label: "Warn only", help: "Paymob is checked and the result is shown and saved, but the employee can always confirm." },
+  { value: "block", label: "Block", help: "The employee can confirm only when Paymob confirms the payment was received." },
+];
+
+function PosVerificationCard() {
+  const [mode, setMode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<{ pos_verification_mode: string }>("/api/staff/admin/overview")
+      .then((d) => setMode(d.pos_verification_mode))
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load"));
+  }, []);
+
+  async function choose(next: string) {
+    if (next === mode) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ pos_verification_mode: string }>("/api/staff/admin/pos-verification", {
+        method: "PUT",
+        body: JSON.stringify({ mode: next }),
+      });
+      setMode(res.pos_verification_mode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>POS payment check (Paymob)</CardTitle>
+        <CardDescription>
+          At the cash desk, an employee who takes a card-machine payment types the transaction number from
+          the slip. The system asks Paymob if that payment was received, for the right amount, and not
+          used before. Start with &quot;Warn only&quot;, look at real results for a few days, then decide if you want
+          &quot;Block&quot;.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          {POS_MODES.map((m) => (
+            <Button
+              key={m.value}
+              size="sm"
+              disabled={busy || mode === null}
+              variant={mode === m.value ? "default" : "outline"}
+              onClick={() => choose(m.value)}
+            >
+              {m.label}
+            </Button>
+          ))}
+        </div>
+        <p className="text-sm text-stone-600">
+          {POS_MODES.find((m) => m.value === mode)?.help ?? "Loading..."}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
 
 function AmUpdatesCard() {
   const [info, setInfo] = useState<AmUpdates | null>(null);

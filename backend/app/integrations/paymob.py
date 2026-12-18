@@ -241,6 +241,10 @@ def build_mock_paymob_payload(
     }
 
 
+# Paymob transactions a test can pretend exist: {"130837277": {"success": True, ...}}.
+MOCK_TRANSACTIONS: dict[str, dict[str, Any]] = {}
+
+
 class MockPaymobClient:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
@@ -417,6 +421,43 @@ class MockPaymobClient:
             remote.get("pending"),
         )
         return True
+
+    async def lookup_transaction(self, transaction_id: str) -> tuple[str, dict[str, Any] | None]:
+        """Find one transaction by its number. Returns ("ok", data), ("not_found", None) or
+        ("unavailable", None) when Paymob could not be asked (keys missing, network, auth)."""
+        number = str(transaction_id or "").strip()
+        if not number.isdigit():
+            return "not_found", None  # Paymob transaction numbers are digits only
+        if self.settings.use_mock_integrations:
+            data = MOCK_TRANSACTIONS.get(number)
+            return ("ok", data) if data else ("not_found", None)
+        if not self.settings.paymob_api_key:
+            logger.error("Paymob lookup unavailable reason=api_key_not_configured")
+            return "unavailable", None
+        base = self.settings.paymob_base_url.rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                token_resp = await client.post(
+                    f"{base}/api/auth/tokens", json={"api_key": self.settings.paymob_api_key}
+                )
+                token = token_resp.json().get("token") if not token_resp.is_error else None
+                if not token:
+                    logger.error("Paymob auth token failed (%s)", token_resp.status_code)
+                    return "unavailable", None
+                resp = await client.get(
+                    f"{base}/api/acceptance/transactions/{number}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except (httpx.HTTPError, ValueError):
+            logger.exception("Paymob transaction lookup failed | txn=%s", number)
+            return "unavailable", None
+        if resp.status_code in (400, 404):
+            return "not_found", None
+        if resp.is_error:
+            logger.error("Paymob transaction lookup failed (%s): %s", resp.status_code, resp.text[:300])
+            return "unavailable", None
+        data = resp.json()
+        return ("ok", data) if isinstance(data, dict) and data else ("not_found", None)
 
     async def fetch_transaction(self, transaction_id: str) -> dict[str, Any] | None:
         """Look up a transaction on Paymob (API Key → auth token → inquiry)."""

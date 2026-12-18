@@ -19,7 +19,7 @@ type Person = {
   is_active: boolean;
 };
 
-function PeoplePage() {
+function PeoplePage({ meId }: { meId: number }) {
   const [items, setItems] = useState<Person[]>([]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -75,6 +75,23 @@ function PeoplePage() {
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
+    }
+  }
+
+  async function deletePerson(person: Person) {
+    const sure = window.confirm(
+      `Delete ${person.name} (${person.email}) for good?\n\n` +
+        "This cannot be undone. An account that has payment or approval history cannot be deleted; deactivate it instead."
+    );
+    if (!sure) return;
+    setError("");
+    setOk("");
+    try {
+      await api(`/api/staff/admin/people/${person.id}`, { method: "DELETE" });
+      setOk(`${person.name} deleted`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
     }
   }
 
@@ -206,6 +223,11 @@ function PeoplePage() {
                           >
                             {person.is_active ? "Deactivate" : "Activate"}
                           </Button>
+                          {person.id !== meId ? (
+                            <Button size="sm" variant="danger" onClick={() => deletePerson(person)}>
+                              Delete
+                            </Button>
+                          ) : null}
                         </div>
                       </TD>
                     </TR>
@@ -221,5 +243,5 @@ function PeoplePage() {
 }
 
 export default function AdminPeoplePage() {
-  return <RequireAuth role="admin">{() => <PeoplePage />}</RequireAuth>;
+  return <RequireAuth role="admin">{(user) => <PeoplePage meId={user.id} />}</RequireAuth>;
 }
