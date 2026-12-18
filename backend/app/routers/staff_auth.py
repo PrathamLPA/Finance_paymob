@@ -99,7 +99,7 @@ def google_config() -> dict[str, Any]:
     return {
         "enabled": enabled,
         "client_id": settings.google_login_effective_client_id if enabled else "",
-        "domain": google_login.allowed_domain(settings) if enabled else "",
+        "domains": google_login.allowed_domains(settings) if enabled else [],
     }
 
 

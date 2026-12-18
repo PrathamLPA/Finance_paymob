@@ -443,8 +443,8 @@ class Settings(BaseSettings):
     # "Sign in with Google" for staff. Needs a Google OAuth Web client id (not a secret).
     # Empty = the Gmail / Google Drive client id is used. Only registered people can sign in.
     google_login_client_id: str = ""
-    # Only Google accounts of this domain may use it. Empty = any registered email.
-    google_login_allowed_domain: str = "learnerspoint.org"
+    # Only Google accounts of these domains may use it (comma separated). Empty = any registered email.
+    google_login_allowed_domain: str = "learnerspoint.org,gmail.com"
     # Desk POS payments: look the slip's transaction number up in Paymob.
     # off = no check, warn = show the result but never block, block = only a confirmed payment passes.
     pos_verification_mode: str = "warn"

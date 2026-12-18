@@ -23,8 +23,9 @@ def is_enabled(settings: Settings | None = None) -> bool:
     return bool((settings or get_settings()).google_login_effective_client_id)
 
 
-def allowed_domain(settings: Settings | None = None) -> str:
-    return (settings or get_settings()).google_login_allowed_domain.strip().lower().lstrip("@")
+def allowed_domains(settings: Settings | None = None) -> list[str]:
+    raw = (settings or get_settings()).google_login_allowed_domain
+    return [d.strip().lower().lstrip("@") for d in raw.replace(";", ",").split(",") if d.strip()]
 
 
 def verify_google_credential(credential: str, settings: Settings | None = None) -> dict[str, str]:
@@ -65,7 +66,8 @@ def verify_google_credential(credential: str, settings: Settings | None = None) 
     email = str(info.get("email") or "").strip().lower()
     if not email:
         raise GoogleLoginError("Google did not give an email address.")
-    domain = allowed_domain(settings)
-    if domain and not email.endswith("@" + domain):
-        raise GoogleLoginError(f"Only @{domain} Google accounts can sign in this way.")
+    domains = allowed_domains(settings)
+    if domains and not any(email.endswith("@" + d) for d in domains):
+        shown = " or ".join("@" + d for d in domains)
+        raise GoogleLoginError(f"Only {shown} Google accounts can sign in this way.")
     return {"email": email, "name": str(info.get("name") or "").strip()}

@@ -67,7 +67,7 @@ def test_a_switched_off_person_cannot_sign_in(client, db_session, monkeypatch):
 
 @pytest.mark.parametrize("bad", [
     {"aud": "someone-elses-app"},
-    {"email": "asha@gmail.com"},
+    {"email": "asha@gmail.com"},  # only learnerspoint.org is allowed in these tests
     {"email": "asha@learnerspoint.org.evil.com"},
     {"email_verified": "false"},
     {"exp": "1000"},
@@ -88,7 +88,7 @@ def test_google_rejecting_the_token_is_a_refusal(client, db_session, monkeypatch
 
 def test_the_button_config_is_public_and_off_when_not_set_up(client, monkeypatch):
     on = client.get("/api/staff/google-config").json()
-    assert on == {"enabled": True, "client_id": CLIENT_ID, "domain": "learnerspoint.org"}
+    assert on == {"enabled": True, "client_id": CLIENT_ID, "domains": ["learnerspoint.org"]}
     monkeypatch.setenv("GOOGLE_LOGIN_CLIENT_ID", "")
     get_settings.cache_clear()
     assert client.get("/api/staff/google-config").json()["enabled"] is False
@@ -125,3 +125,25 @@ def test_it_reuses_the_gmail_or_drive_google_client_when_no_login_client_is_set(
     monkeypatch.setenv("GMAIL_CLIENT_ID", "gmail-client.apps.googleusercontent.com")
     get_settings.cache_clear()
     assert client.get("/api/staff/google-config").json()["client_id"] == "gmail-client.apps.googleusercontent.com"
+
+
+def test_several_domains_can_be_allowed_and_each_person_still_has_to_be_added(client, db_session, monkeypatch):
+    monkeypatch.setenv("GOOGLE_LOGIN_ALLOWED_DOMAIN", "learnerspoint.org, gmail.com")
+    get_settings.cache_clear()
+    assert client.get("/api/staff/google-config").json()["domains"] == ["learnerspoint.org", "gmail.com"]
+    _person(db_session, email="ravi@gmail.com", role=ROLE_EMPLOYEE)
+    _google_says(monkeypatch, email="ravi@gmail.com")
+    assert _login(client).json()["user"]["role"] == ROLE_EMPLOYEE
+    _google_says(monkeypatch, email="stranger@gmail.com")  # right domain, but never added
+    assert _login(client).status_code == 403
+    _google_says(monkeypatch, email="x@yahoo.com")  # wrong domain
+    refused = _login(client)
+    assert refused.status_code == 401 and "@learnerspoint.org or @gmail.com" in refused.json()["detail"]
+    assert _default_domains() == ["learnerspoint.org", "gmail.com"]
+
+
+def _default_domains():
+    from app.config import Settings
+
+    return google_login.allowed_domains(Settings(_env_file=None, google_login_allowed_domain=Settings.model_fields[
+        "google_login_allowed_domain"].default))

@@ -23,7 +23,7 @@ function roleMatches(userRole: string, asRole: string): boolean {
   return true;
 }
 
-type GoogleConfig = { enabled: boolean; client_id: string; domain: string };
+type GoogleConfig = { enabled: boolean; client_id: string; domains: string[] };
 
 // Minimal types for Google's sign-in script (loaded from accounts.google.com).
 type GoogleIdApi = {
@@ -90,7 +90,8 @@ export default function LoginPage() {
       if (!id || !googleButton.current) return;
       id.initialize({
         client_id: config.client_id,
-        hd: config.domain || undefined,
+        // Google can hint only one domain; with several, let the person pick any account.
+        hd: config.domains.length === 1 ? config.domains[0] : undefined,
         callback: async (response) => {
           if (!response.credential) return;
           setError("");
@@ -178,7 +179,8 @@ export default function LoginPage() {
             <div className="mb-5 space-y-3">
               <div ref={googleButton} className="flex min-h-[44px] justify-center" />
               <p className="text-center text-xs text-stone-500">
-                For people with a @{google.domain || "company"} Google account that the admin has added.
+                For people with {google.domains.length ? google.domains.map((d) => `@${d}`).join(" or ") : "a"} Google
+                account that the admin has added.
               </p>
               <div className="flex items-center gap-3 text-xs text-stone-400">
                 <span className="h-px flex-1 bg-stone-200" />
