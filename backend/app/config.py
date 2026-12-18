@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     bitrix_product_property_hawkeye: str = "PROPERTY_420"
     bitrix_product_hawkeye_labels: str = "504:Hawkeye,506:Non Hawkeye"
     bitrix_field_lead_hawkeye: str = "UF_CRM_HAWKEYE"
+    # Catalog that holds the courses, labs and study materials.
+    bitrix_catalog_iblock_id: int = 24
+    # A course with packages (Standard / Premium / Self-Paced) keeps each as a variation, and
+    # the variation's own Course Package field names it.
+    bitrix_offer_property_package: str = "PROPERTY_432"
     bitrix_product_type_course_enum: str = "494"
     bitrix_product_type_lab_enum: str = "496"
     bitrix_product_type_study_material_enum: str = "498"
@@ -435,6 +440,9 @@ class Settings(BaseSettings):
     paymob_integration_id_tabby: int = 52169
     paymob_integration_id_tamara: int = 52266
     paymob_hmac_secret: str = ""
+    # Desk POS payments: look the slip's transaction number up in Paymob.
+    # off = no check, warn = show the result but never block, block = only a confirmed payment passes.
+    pos_verification_mode: str = "warn"
     paymob_base_url: str = "https://accept.paymob.com"
     paymob_checkout_base_url: str = "https://accept.paymob.com/unifiedcheckout/"
     # True: Tabby / Tamara payment modes are charged through Paymob (the Tabby and Tamara

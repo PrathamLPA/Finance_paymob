@@ -350,3 +350,190 @@ async def test_new_leads_keep_their_amount_and_the_lost_lead_closes_even_if_a_tr
     children = [bitrix._mock_leads[c.child_lead_id] for c in _children(db_session, 915)]
     assert [c["IS_MANUAL_OPPORTUNITY"] for c in children] == ["Y", "Y"]
     assert [c["STATUS_ID"] != "JUNK" for c in children] == [True, True]
+
+
+# ── labs and study materials offered with a course ──────
+LAB, MATERIAL, OTHER_LAB, UNLINKED = 7001, 7002, 7003, 7004
+
+
+def _seed_addons(bitrix):
+    bitrix.seed_catalog_product(LAB, name="CHRP Lab", price=Decimal("500"),
+                                product_type_enum="496", associated_course_ids=[CHRP])
+    bitrix.seed_catalog_product(MATERIAL, name="CHRP Study Pack", price=Decimal("250"),
+                                product_type_enum="498")
+    bitrix.seed_catalog_product(OTHER_LAB, name="CHRM Lab", price=Decimal("400"),
+                                product_type_enum="496", associated_course_ids=[CHRM])
+    bitrix.seed_catalog_product(UNLINKED, name="Loose Lab", price=Decimal("100"),
+                                product_type_enum="496")
+    # The course may also list its own material.
+    bitrix._mock_product_catalog[CHRP]["PROPERTY_414"] = [MATERIAL]
+
+
+async def test_a_course_offers_its_linked_labs_and_materials_with_prices(db_session, bought_ready):
+    bitrix = _lead(920)
+    _seed_addons(bitrix)
+    found = await bitrix.list_course_addons(CHRP)
+    assert [(a["name"], a["kind"], a["price"]) for a in found] == [
+        ("CHRP Lab", "lab", "500.00"), ("CHRP Study Pack", "study_material", "250.00")]
+    assert await bitrix.list_course_addons(CHRM) == [
+        {"product_id": OTHER_LAB, "name": "CHRM Lab", "kind": "lab", "price": "400.00"}]
+    assert await bitrix.list_course_addons(POWERBI) == []  # nothing linked: nothing offered
+
+
+async def test_an_offered_lab_is_saved_as_an_add_on_at_its_price(db_session, bought_ready):
+    bitrix = _lead(921)
+    _seed_addons(bitrix)
+    view = await _buy(db_session, 921, (CHRP, 3500), (LAB, 500))
+    lab = next(c for c in view["courses"] if c["product_id"] == LAB)
+    assert lab["addon"] is True and lab["price"] == "500.00" and lab["missing"] == []
+    assert view["errors"] == {}
+
+
+async def test_the_addons_route_lists_them_and_never_breaks_the_form(client, db_session, bought_ready, monkeypatch):
+    from app.routers import b24_app
+
+    bitrix = _lead(922)
+    _seed_addons(bitrix)
+    from app.main import app
+
+    app.dependency_overrides[b24_app.b24_user] = lambda: {"id": 7, "name": "Agent"}
+    try:
+        ok = client.get(f"/b24/api/lead/922/products/{CHRP}/addons")
+        assert ok.status_code == 200
+        assert [a["name"] for a in ok.json()["addons"]] == ["CHRP Lab", "CHRP Study Pack"]
+
+        async def boom(course_id):
+            raise RuntimeError("Bitrix down")
+
+        monkeypatch.setattr(bitrix, "list_course_addons", boom)
+        assert client.get(f"/b24/api/lead/922/products/{CHRP}/addons").json() == {"addons": []}
+    finally:
+        app.dependency_overrides.pop(b24_app.b24_user, None)
+
+
+async def test_the_real_client_finds_addons_from_either_side(monkeypatch):
+    import httpx
+
+    from app.integrations import bitrix as module
+
+    module._ADDON_LIST_CACHE = None
+    asked = []
+
+    def answer(method, params):
+        asked.append((method, params))
+        if method == "catalog.product.list":
+            return {"products": [
+                {"id": 7001, "name": "CHRP Lab", "property400": {"value": "496"},
+                 "property414": [{"value": "378"}]},
+                {"id": 7002, "name": "CHRP Study Pack", "property400": {"value": "498"}, "property414": []},
+                {"id": 7003, "name": "CHRM Lab", "property400": {"value": "496"},
+                 "property414": [{"value": "400"}]},
+            ]}
+        if method == "catalog.product.get":
+            return {"product": {"id": 378, "name": "CHRP Course",
+                                "property414": [{"value": "7002"}]}}
+        if method == "crm.product.list":
+            return [{"ID": "7001", "PRICE": "500.00000000"}, {"ID": "7002", "PRICE": None}]
+        raise AssertionError(method)
+
+    class Client:
+        async def post(self, url, json=None, **_):
+            return httpx.Response(200, json={"result": answer(url.rsplit("/", 1)[-1], json)})
+
+    monkeypatch.setattr(module, "shared_client", lambda: Client())
+    settings = get_settings()
+    settings.bitrix24_webhook_url = "https://bitrix.test/rest/1/x/"
+    client = module.RealBitrixClient(settings)
+    found = await client.list_course_addons(378)
+    assert found == [
+        {"product_id": 7001, "name": "CHRP Lab", "kind": "lab", "price": "500.00"},
+        {"product_id": 7002, "name": "CHRP Study Pack", "kind": "study_material", "price": ""},
+    ]
+    listing = next(p for m, p in asked if m == "catalog.product.list")
+    assert listing["filter"]["iblockId"] == 24 and listing["filter"]["property400"] == [496, 498]
+    await client.list_course_addons(400)  # a second course reuses the one catalog scan
+    assert sum(1 for m, _ in asked if m == "catalog.product.list") == 1
+    module._ADDON_LIST_CACHE = None
+
+
+# ── a course sold in packages ───────────────────────────
+STD, PREMIUM, SELF = 8101, 8102, 8103
+
+
+def _seed_packages(bitrix):
+    bitrix.seed_catalog_product(UNITY := 8100, name="Unity 3D", price=Decimal("0"))
+    for pid, pkg, price in ((STD, "Standard", "400"), (PREMIUM, "Premium", "5500"), (SELF, "Self-Paced", "4500")):
+        bitrix.seed_catalog_product(pid, name="Unity 3D", price=Decimal(price), parent_id=UNITY, package=pkg)
+    return UNITY
+
+
+async def test_a_course_lists_its_packages_and_the_chosen_one_is_sold(db_session, bought_ready):
+    bitrix = _lead(930)
+    unity = _seed_packages(bitrix)
+    packages = await bitrix.list_course_packages(unity)
+    assert [(p["package"], p["price"]) for p in packages] == [
+        ("Standard", "400.00"), ("Premium", "5500.00"), ("Self-Paced", "4500.00")]
+
+    view = await _buy(db_session, 930, (PREMIUM, 5500))
+    course = view["courses"][0]
+    assert (course["product_id"], course["family_id"], course["name"]) == (
+        PREMIUM, unity, "Unity 3D - Premium")
+    assert view["errors"] == {}
+
+
+async def test_the_packages_route_never_breaks_the_form(client, db_session, bought_ready, monkeypatch):
+    from app.main import app
+    from app.routers import b24_app
+
+    bitrix = _lead(931)
+    unity = _seed_packages(bitrix)
+    app.dependency_overrides[b24_app.b24_user] = lambda: {"id": 7, "name": "Agent"}
+    try:
+        res = client.get(f"/b24/api/lead/931/products/{unity}/packages")
+        assert [p["package"] for p in res.json()["packages"]] == ["Standard", "Premium", "Self-Paced"]
+
+        async def boom(course_id):
+            raise RuntimeError("Bitrix down")
+
+        monkeypatch.setattr(bitrix, "list_course_packages", boom)
+        assert client.get(f"/b24/api/lead/931/products/{unity}/packages").json() == {"packages": []}
+    finally:
+        app.dependency_overrides.pop(b24_app.b24_user, None)
+
+
+async def test_the_real_client_reads_packages_with_their_base_price(monkeypatch):
+    import httpx
+
+    from app.integrations import bitrix as module
+
+    answers = {
+        "catalog.product.list": {"products": [
+            {"id": 12900, "name": "Unity 3D", "property432": {"value": "534", "valueEnum": "Standard"}},
+            {"id": 12902, "name": "Unity 3D", "property432": {"value": "532", "valueEnum": "Premium"}},
+        ]},
+        "catalog.priceType.list": {"priceTypes": [{"id": 2, "base": "Y"}, {"id": 5, "base": "N"}]},
+        "catalog.price.list": {"prices": [
+            {"productId": 12900, "price": 400, "catalogGroupId": 2},
+            {"productId": 12902, "price": 5500, "catalogGroupId": 2},
+        ]},
+        "catalog.product.get": {"product": {"id": 12902, "name": "Unity 3D", "parentId": {"value": "12898"},
+                                            "property432": {"value": "532", "valueEnum": "Premium"}}},
+    }
+    seen = {}
+
+    class Client:
+        async def post(self, url, json=None, **_):
+            method = url.rsplit("/", 1)[-1]
+            seen[method] = json
+            return httpx.Response(200, json={"result": answers[method]})
+
+    monkeypatch.setattr(module, "shared_client", lambda: Client())
+    settings = get_settings()
+    settings.bitrix24_webhook_url = "https://bitrix.test/rest/1/x/"
+    client = module.RealBitrixClient(settings)
+    assert await client.list_course_packages(12898) == [
+        {"product_id": 12900, "package": "Standard", "price": "400.00"},
+        {"product_id": 12902, "package": "Premium", "price": "5500.00"},
+    ]
+    assert seen["catalog.price.list"]["filter"]["catalogGroupId"] == 2  # the selling price, not a minimum
+    assert (await client.get_catalog_course(12902))["name"] == "Unity 3D - Premium"

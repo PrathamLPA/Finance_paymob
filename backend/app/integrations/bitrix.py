@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from decimal import Decimal
 from typing import Any
 
@@ -399,6 +400,9 @@ def build_complete_lead_autofill_fields(
 CATALOG_PRODUCT_KIND_KEY = "_catalog_product_kind"
 CATALOG_ASSOCIATED_IDS_KEY = "_catalog_associated_ids"
 
+_ADDON_LIST_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_ADDON_LIST_TTL = 600
+
 PRODUCT_KIND_COURSE = "course"
 PRODUCT_KIND_LAB = "lab"
 PRODUCT_KIND_STUDY = "study_material"
@@ -529,6 +533,16 @@ def catalog_property(product: dict[str, Any] | None, code: str) -> Any:
         if value not in (None, "", [], {}):
             return value
     return None
+
+
+def catalog_enum_text(raw: Any) -> str:
+    """The readable text of a catalog list value ("Premium"), not its id."""
+    if isinstance(raw, list):
+        raw = raw[0] if raw else None
+    if isinstance(raw, dict):
+        raw = raw.get("valueEnum") or raw.get("value") or raw.get("VALUE")
+    text = str(raw or "").strip()
+    return "" if text.isdigit() else text
 
 
 def catalog_parent_id(product: dict[str, Any] | None) -> int | None:
@@ -1479,6 +1493,7 @@ class MockBitrixClient:
         associated_course_ids: list[int] | None = None,
         parent_id: int | None = None,
         hawkeye_enum: str | int | None = None,
+        package: str | None = None,
     ) -> None:
         self._mock_catalog_prices[product_id] = Decimal(str(price))
         setattr(self, f"_catalog_name_{product_id}", name)
@@ -1497,6 +1512,8 @@ class MockBitrixClient:
             entry[assoc_code] = list(associated_course_ids)
         if parent_id:
             entry["PARENT_ID"] = int(parent_id)
+        if package:
+            entry["PACKAGE"] = package
         if hawkeye_enum not in (None, ""):
             entry[(self.settings.bitrix_product_property_hawkeye or "").strip()] = {
                 "value": str(hawkeye_enum)
@@ -1513,6 +1530,38 @@ class MockBitrixClient:
         ]
         return sorted(found, key=lambda c: c["name"])[:limit]
 
+    async def list_course_packages(self, course_id: int) -> list[dict[str, Any]]:
+        catalog = getattr(self, "_mock_product_catalog", {}) or {}
+        found = []
+        for pid, entry in sorted(catalog.items()):
+            if entry.get("PARENT_ID") == int(course_id):
+                price = Decimal(str(self._mock_catalog_prices.get(pid) or "0"))
+                found.append({"product_id": pid, "package": entry.get("PACKAGE") or entry["NAME"],
+                              "price": f"{price:.2f}" if price > 0 else ""})
+        return found
+
+    async def list_course_addons(self, course_id: int) -> list[dict[str, Any]]:
+        s = self.settings
+        type_code = (s.bitrix_product_property_type or "PROPERTY_400").strip()
+        assoc_code = (s.bitrix_product_property_associated_course or "PROPERTY_414").strip()
+        catalog = getattr(self, "_mock_product_catalog", {}) or {}
+        own = set(parse_associated_product_ids((catalog.get(int(course_id)) or {}).get(assoc_code)))
+        found = []
+        for pid, entry in catalog.items():
+            kind = classify_product_kind(
+                parse_product_type_enum_id(entry.get(type_code)),
+                course_enum=s.bitrix_product_type_course_enum,
+                lab_enum=s.bitrix_product_type_lab_enum,
+                study_enum=s.bitrix_product_type_study_material_enum,
+            )
+            if not is_catalog_addon_kind(kind):
+                continue
+            if int(course_id) in parse_associated_product_ids(entry.get(assoc_code)) or pid in own:
+                price = Decimal(str(self._mock_catalog_prices.get(pid) or "0"))
+                found.append({"product_id": pid, "name": entry["NAME"], "kind": kind,
+                              "price": f"{price:.2f}" if price > 0 else ""})
+        return sorted(found, key=lambda a: (a["kind"], a["name"]))
+
     async def get_course_hawkeye(self, product_id: int) -> str | None:
         entry = (getattr(self, "_mock_product_catalog", {}) or {}).get(int(product_id)) or {}
         code = (self.settings.bitrix_product_property_hawkeye or "").strip()
@@ -1524,7 +1573,8 @@ class MockBitrixClient:
         if entry is None:
             return None
         if entry.get("PARENT_ID"):
-            return {"product_id": int(product_id), "name": entry["NAME"],
+            label = f"{entry['NAME']} - {entry['PACKAGE']}" if entry.get("PACKAGE") else entry["NAME"]
+            return {"product_id": int(product_id), "name": label,
                     "family_id": int(entry["PARENT_ID"])}
         offers = sorted(pid for pid, e in catalog.items() if e.get("PARENT_ID") == int(product_id))
         return {"product_id": offers[0] if offers else int(product_id), "name": entry["NAME"],
@@ -4109,6 +4159,144 @@ class RealBitrixClient:
             )
         return found[:limit]
 
+    async def list_course_packages(self, course_id: int) -> list[dict[str, Any]]:
+        """The packages (variations) a course is sold in, each with its own catalog price."""
+        code = (self.settings.bitrix_offer_property_package or "PROPERTY_432").strip()
+        key = (_property_code_keys(code) + [code])[1]
+        payload = await self._call(
+            "catalog.product.list",
+            {
+                "select": ["id", "iblockId", "name", "parentId", "active", key],
+                "filter": {
+                    "iblockId": int(self.settings.bitrix_catalog_offers_iblock_id),
+                    "parentId": int(course_id),
+                    "active": "Y",
+                },
+                "order": {"id": "ASC"},
+            },
+        )
+        offers = payload.get("products") if isinstance(payload, dict) else None
+        if not offers:
+            return []
+        ids = [int(o["id"]) for o in offers]
+        base = await self._base_price_type_id()
+        listed = await self._call(
+            "catalog.price.list",
+            {"filter": {"productId": ids, **({"catalogGroupId": base} if base else {})},
+             "select": ["productId", "price", "catalogGroupId"]},
+        )
+        prices: dict[int, str] = {}
+        for row in (listed.get("prices") if isinstance(listed, dict) else None) or []:
+            try:
+                amount = Decimal(str(row.get("price") or "0"))
+            except ArithmeticError:
+                continue
+            if amount > 0:
+                prices.setdefault(int(row["productId"]), f"{amount:.2f}")
+        return [
+            {
+                "product_id": int(o["id"]),
+                "package": catalog_enum_text(catalog_property(o, code)) or str(o.get("name") or "").strip(),
+                "price": prices.get(int(o["id"]), ""),
+            }
+            for o in offers
+        ]
+
+    async def _base_price_type_id(self) -> int | None:
+        """The catalog's normal selling price type (BASE), as opposed to the minimum."""
+        cached = getattr(self, "_base_price_type", 0)
+        if cached != 0:
+            return cached
+        found: int | None = None
+        try:
+            listed = await self._call("catalog.priceType.list", {"select": ["id", "base"]})
+            types = listed.get("priceTypes") if isinstance(listed, dict) else None
+            found = next((int(t["id"]) for t in types or [] if str(t.get("base")) == "Y"), None)
+        except Exception:  # noqa: BLE001 - without it every price type is read
+            logger.info("catalog.priceType.list unavailable for package prices")
+        self._base_price_type = found
+        return found
+
+    async def _catalog_addons(self) -> list[dict[str, Any]]:
+        """Every active lab and study material with the courses it is linked to.
+
+        One catalog scan, kept for ten minutes, so opening courses on the form is quick."""
+        global _ADDON_LIST_CACHE
+        now = time.monotonic()
+        if _ADDON_LIST_CACHE and now - _ADDON_LIST_CACHE[0] < _ADDON_LIST_TTL:
+            return _ADDON_LIST_CACHE[1]
+        s = self.settings
+        type_code = (s.bitrix_product_property_type or "PROPERTY_400").strip()
+        assoc_code = (s.bitrix_product_property_associated_course or "PROPERTY_414").strip()
+        type_key, assoc_key = ((_property_code_keys(c) + [c])[1] for c in (type_code, assoc_code))
+        enums = [int(s.bitrix_product_type_lab_enum), int(s.bitrix_product_type_study_material_enum)]
+        items: list[dict[str, Any]] = []
+        for page in range(40):  # 50 a page: far more than the catalog holds
+            payload = await self._call(
+                "catalog.product.list",
+                {
+                    "select": ["id", "iblockId", "name", type_key, assoc_key],
+                    "filter": {
+                        "iblockId": int(s.bitrix_catalog_iblock_id),
+                        type_key: enums,
+                        "active": "Y",
+                    },
+                    "order": {"id": "ASC"},
+                    "start": page * 50,
+                },
+            )
+            rows = payload.get("products") if isinstance(payload, dict) else None
+            for row in rows or []:
+                kind = classify_product_kind(
+                    parse_product_type_enum_id(catalog_property(row, type_code)),
+                    course_enum=s.bitrix_product_type_course_enum,
+                    lab_enum=s.bitrix_product_type_lab_enum,
+                    study_enum=s.bitrix_product_type_study_material_enum,
+                )
+                if is_catalog_addon_kind(kind):
+                    items.append({
+                        "product_id": int(row["id"]),
+                        "name": str(row.get("name") or "").strip(),
+                        "kind": kind,
+                        "course_ids": parse_associated_product_ids(catalog_property(row, assoc_code)),
+                    })
+            if len(rows or []) < 50:
+                break
+        _ADDON_LIST_CACHE = (now, items)
+        return items
+
+    async def list_course_addons(self, course_id: int) -> list[dict[str, Any]]:
+        """The labs and study materials that go with a course, each with its catalog price.
+
+        A lab or material lists the course in its Associated course; a course may also list
+        them in its own Associated course. Either side links them."""
+        wanted = int(course_id)
+        s = self.settings
+        assoc_code = (s.bitrix_product_property_associated_course or "PROPERTY_414").strip()
+        items = await self._catalog_addons()
+        own = set(parse_associated_product_ids(
+            catalog_property(await self._catalog_product_by_id(wanted), assoc_code)
+        ))
+        chosen = [i for i in items if wanted in i["course_ids"] or i["product_id"] in own]
+        prices: dict[int, str] = {}
+        for start in range(0, len(chosen), 50):
+            ids = [i["product_id"] for i in chosen[start:start + 50]]
+            rows = self._scalar(await self._call(
+                "crm.product.list",
+                {"filter": {"ID": ids}, "select": ["ID", "PRICE"]},
+            ))
+            for row in rows if isinstance(rows, list) else []:
+                try:
+                    amount = Decimal(str(row.get("PRICE") or "0"))
+                except ArithmeticError:
+                    amount = Decimal("0")
+                prices[int(row["ID"])] = f"{amount:.2f}" if amount > 0 else ""
+        return sorted(
+            ({"product_id": i["product_id"], "name": i["name"], "kind": i["kind"],
+              "price": prices.get(i["product_id"], "")} for i in chosen),
+            key=lambda a: (a["kind"], a["name"]),
+        )
+
     async def get_course_hawkeye(self, product_id: int) -> str | None:
         """Hawkeye / Non Hawkeye of a catalog course (an offer reads it from its course)."""
         code = (self.settings.bitrix_product_property_hawkeye or "").strip()
@@ -4130,6 +4318,10 @@ class RealBitrixClient:
         name = str(record.get("name") or record.get("NAME") or "").strip()
         parent = catalog_parent_id(record)
         if parent and parent != int(product_id):
+            package = catalog_enum_text(catalog_property(
+                record, self.settings.bitrix_offer_property_package))
+            if package:
+                name = f"{name} - {package}"
             return {"product_id": int(product_id), "name": name, "family_id": parent}
         row_id = int(product_id)
         if str(record.get("type") or record.get("TYPE") or "") == "3":

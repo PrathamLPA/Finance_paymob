@@ -255,6 +255,44 @@ async def search_courses(
     return {"products": [{**c, "family_id": c["product_id"]} for c in found]}
 
 
+@router.get("/api/lead/{lead_id}/products/{course_id}/addons")
+async def course_addons(
+    lead_id: int,
+    course_id: int,
+    db: Session = Depends(get_db),
+    user: dict[str, Any] = Depends(b24_user),
+) -> dict[str, Any]:
+    """Labs and study materials linked to a course, with catalog prices, to offer with it."""
+    service = AdmissionService(db)
+    if not bought_courses.active(service.settings):
+        return {"addons": []}
+    try:
+        addons = await service.bitrix.list_course_addons(course_id)
+    except Exception:  # noqa: BLE001 - the offer is optional; the form must keep working
+        logger.exception("Admissions: could not read add-ons for course %s", course_id)
+        return {"addons": []}
+    return {"addons": addons}
+
+
+@router.get("/api/lead/{lead_id}/products/{course_id}/packages")
+async def course_packages(
+    lead_id: int,
+    course_id: int,
+    db: Session = Depends(get_db),
+    user: dict[str, Any] = Depends(b24_user),
+) -> dict[str, Any]:
+    """The packages a course is sold in (Standard, Premium...), each with its catalog price."""
+    service = AdmissionService(db)
+    if not bought_courses.active(service.settings):
+        return {"packages": []}
+    try:
+        packages = await service.bitrix.list_course_packages(course_id)
+    except Exception:  # noqa: BLE001 - fall back to adding the course as it is
+        logger.exception("Admissions: could not read packages for course %s", course_id)
+        return {"packages": []}
+    return {"packages": packages}
+
+
 @router.get("/api/deal/{deal_id}/order")
 async def deal_order(
     deal_id: int,

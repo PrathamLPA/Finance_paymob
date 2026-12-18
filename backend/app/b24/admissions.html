@@ -87,6 +87,14 @@
   .result span { flex: 1; }
   .result em { font-style: normal; color: var(--muted); white-space: nowrap; }
   .hint { color: var(--muted); font-size: 13px; padding: 6px 8px; }
+  .extras { border-top: 1px solid var(--line); padding: 10px 16px 12px; }
+  .extras h3 { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--muted);
+               letter-spacing: .04em; text-transform: uppercase; }
+  .extra { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+  .extra + .extra { border-top: 1px dashed var(--line); }
+  .extra span { flex: 1; font-weight: 600; }
+  .extra small { color: var(--muted); font-weight: 500; margin-left: 6px; }
+  .extra em { font-style: normal; color: var(--muted); white-space: nowrap; }
   .total { font-weight: 700; font-size: 15px; white-space: nowrap; }
   .total small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
   .tax { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 8px 16px 10px;
@@ -119,7 +127,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var state = { leadId: 0, popup: false, data: null, dirty: {}, adding: false, kept: {}, found: [] };
+  var state = { leadId: 0, popup: false, data: null, dirty: {}, adding: false, kept: {}, found: [], addons: {}, picking: null };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -260,12 +268,56 @@
       '<div class="course-head"><span class="chev">▾</span><h2>' + esc(c.name) + '</h2>' + badge + money +
       '</div>' + (priceErr ? '<div class="field" style="padding:0 16px 6px"><div class="msg">' + esc(priceErr) +
       '</div></div>' : '') + (d.bought_mode ? taxHtml(c) : '') + (c.addon ? '' : '<div class="grid">' +
-      d.fields.map(function (f) { return fieldHtml(c, f, errors); }).join('') + '</div>') + '</section>';
+      d.fields.map(function (f) { return fieldHtml(c, f, errors); }).join('') + '</div>') +
+      (c.addon ? '' : extrasHtml(c)) + '</section>';
+  }
+
+  // Labs and study materials linked to a course in the catalog, offered with their prices.
+  var KIND = { lab: 'Lab', study_material: 'Study material' };
+  function extrasHtml(c) {
+    var d = state.data;
+    if (d.locked || !d.bought_mode) return '';
+    var list = (state.addons[c.family_id || c.product_id] || []).filter(function (a) {
+      return !bought(a.product_id);
+    });
+    if (!list.length) return '';
+    return '<div class="extras"><h3>Also available with this course</h3>' + list.map(function (a) {
+      return '<div class="extra"><span>' + esc(a.name) + '<small>' + esc(KIND[a.kind] || '') + '</small></span><em>' +
+        (amount(a.price) ? aed(amount(a.price)) : 'No catalog price') + '</em>' +
+        '<button type="button" class="ghost small" data-extra="' + esc(String(a.product_id)) + '" data-for="' +
+        esc(String(c.family_id || c.product_id)) + '">+ Add</button></div>';
+    }).join('') + '</div>';
+  }
+
+  function loadExtras() {
+    var d = state.data;
+    if (!d || d.locked || !d.bought_mode) return;
+    d.courses.forEach(function (c) {
+      var id = c.family_id || c.product_id;
+      if (c.addon || !id || state.addons[id] !== undefined) return;
+      state.addons[id] = [];  // asked once; the answer fills it in
+      api('GET', null, false, '/products/' + id + '/addons').then(function (res) {
+        state.addons[id] = (res && res.addons) || [];
+        if (state.addons[id].length) { sync(); render(); }
+      }).catch(function () {});
+    });
   }
 
   function renderAdder() {
     var d = state.data;
     if (d.locked || !d.bought_mode) { $('adder').innerHTML = ''; return; }
+    if (state.picking) {
+      var pk = state.picking;
+      $('adder').innerHTML = '<div class="search"><div class="search-top"><b style="flex:1;align-self:center">' +
+        'Choose the package for ' + esc(pk.product.name) + '</b>' +
+        '<button type="button" class="ghost" id="closePick">Cancel</button></div><div class="results">' +
+        pk.packages.map(function (g, i) {
+          return '<button type="button" class="result" data-package="' + i + '"><span>' + esc(g.package) +
+            '</span><em>' + (amount(g.price) ? aed(amount(g.price)) : 'No catalog price') + '</em></button>';
+        }).join('') + '</div></div>';
+      showSearch();
+      return;
+    }
     if (!state.adding) {
       $('adder').innerHTML = '<button type="button" class="add" id="add">+ Add course</button>';
       return;
@@ -332,8 +384,39 @@
     fit();
   }
 
+  function addExtra(id, forId) {
+    var a = (state.addons[forId] || []).filter(function (x) { return x.product_id === id; })[0];
+    if (!a) return;
+    addCourse({ product_id: a.product_id, name: a.name, price: a.price, addon: true });
+  }
+
+  // A course sold in packages (Standard, Premium...) asks which one before it is added.
   function addCourse(product) {
     sync();
+    var family = product.family_id || product.product_id;
+    if (bought(family)) return;
+    if (product.addon || product.chosen) { addNow(product); return; }
+    api('GET', null, false, '/products/' + family + '/packages').then(function (res) {
+      var list = (res && res.packages) || [];
+      if (list.length > 1) {
+        state.picking = { product: product, family: family, packages: list };
+        state.adding = false;
+        render();
+      } else { addNow(product); }
+    }).catch(function () { addNow(product); });
+  }
+
+  function pickPackage(i) {
+    var pk = state.picking;
+    var g = pk && pk.packages[i];
+    if (!g) return;
+    addNow({ product_id: g.product_id, family_id: pk.family, name: pk.product.name + ' - ' + g.package,
+             price: g.price, chosen: true });
+  }
+
+  function addNow(product) {
+    sync();
+    state.picking = null;
     var family = product.family_id || product.product_id;
     if (bought(family)) return;
     var key = 'p:' + product.product_id;
@@ -342,11 +425,13 @@
     state.data.courses.push({
       key: key, product_id: product.product_id, family_id: family, name: product.name,
       price: (old && old.price) || product.price || '', values: values, open: true, complete: false,
-      missing: state.data.fields.filter(function (f) { return f.required && !values[f.key]; })
+      addon: !!product.addon,
+      missing: product.addon ? [] : state.data.fields.filter(function (f) { return f.required && !values[f.key]; })
     });
     state.adding = false;
     state.dirty.any = true;
     render();
+    loadExtras();
   }
 
   function removeCourse(key) {
@@ -418,6 +503,7 @@
         });
       }
       render(data.errors);
+      loadExtras();
       if (hasErrors) { banner('bad', 'Some values need fixing (marked in red).'); return; }
       if (data.all_complete) {
         banner('ok', data.released ? 'Saved. All details are filled, so the lead now moves on to Deal Won.' :
@@ -436,10 +522,13 @@
   }
 
   document.addEventListener('click', function (e) {
-    var el = e.target.closest('[data-remove],[data-bought],[data-pick],#add,#closeSearch');
+    var el = e.target.closest('[data-remove],[data-bought],[data-pick],[data-extra],[data-package],#add,#closeSearch,#closePick');
     if (el) {
       if (el.hasAttribute('data-remove')) removeCourse(el.getAttribute('data-remove'));
       else if (el.hasAttribute('data-pick')) addCourse(state.found[+el.getAttribute('data-pick')]);
+      else if (el.hasAttribute('data-package')) pickPackage(+el.getAttribute('data-package'));
+      else if (el.id === 'closePick') { state.picking = null; render(); }
+      else if (el.hasAttribute('data-extra')) addExtra(+el.getAttribute('data-extra'), +el.getAttribute('data-for'));
       else if (el.hasAttribute('data-bought')) {
         var id = +el.getAttribute('data-bought');
         addCourse(state.data.enquired.filter(function (x) { return x.product_id === id; })[0]);
@@ -472,7 +561,7 @@
       fit();
       return;
     }
-    api('GET').then(function (data) { state.data = data; render(); })
+    api('GET').then(function (data) { state.data = data; render(); loadExtras(); })
       .catch(function (e) {
         $('list').innerHTML = '';
         $('sub').textContent = '';
